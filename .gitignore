@@ -1,7 +1,7 @@
 target/
 *.swp
-.flatpak-builder/
-build-dir/
-repo/
-third_party/
-spike-out/
+/.flatpak-builder/
+/build-dir/
+/repo/
+/third_party/
+/spike-out/
