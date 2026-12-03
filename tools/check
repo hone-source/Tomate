@@ -1,0 +1,8 @@
+#!/bin/sh
+# Comprobaciones previas a cada commit: formato y clippy sin avisos, dentro del SDK.
+set -eu
+
+dir=$(dirname "$0")
+
+"$dir/sdk" cargo fmt --all --check
+"$dir/sdk" cargo clippy --workspace --all-targets -- -D warnings

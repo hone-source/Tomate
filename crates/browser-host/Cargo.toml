@@ -1,0 +1,23 @@
+[package]
+name = "tomate-browser-host"
+description = "Proceso con CEF para las Browser Sources. Único crate que enlaza CEF"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "tomate-browser-host"
+path = "src/main.rs"
+
+[[bin]]
+name = "tomate-browser-spike"
+path = "src/bin/spike.rs"
+
+[dependencies]
+tomate-protocol.workspace = true
+# Exige CEF 158.0.6. Se compila con CEF_PATH=<repo>/third_party/cef-158.0.6/cef_linux_x86_64
+cef = "158.0.0"
+# Duplicar descriptores, memfd y reloj monotónico.
+rustix.workspace = true

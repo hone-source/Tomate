@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Hito 2: sincronía audio-vídeo</title>
+<style>
+  /* Marcadores para `crates/engine/spike/sync-check.sh`: cada segundo, un destello blanco de
+     120x120 y un pitido arrancan a la vez. La fuente web se coloca en (200,95) para que el
+     cuadrado cubra el recorte que mira el script (100x100 en (210,105)). */
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  #m { position: absolute; left: 0; top: 0; width: 120px; height: 120px; background: black; }
+</style>
+<div id="m"></div>
+<script>
+  const m = document.getElementById('m');
+  const ac = new AudioContext();
+  let next = Math.ceil(performance.now() / 1000) * 1000 + 1000;
+  function tick(now) {
+    if (now >= next) {
+      next += 1000;
+      // Destello y pitido en el mismo instante de la página.
+      m.style.background = 'white';
+      const o = ac.createOscillator();
+      const g = ac.createGain();
+      g.gain.value = 0.5;
+      o.frequency.value = 1000;
+      o.connect(g).connect(ac.destination);
+      o.start(ac.currentTime);
+      o.stop(ac.currentTime + 0.1);
+      setTimeout(() => { m.style.background = 'black'; }, 100);
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+</script>

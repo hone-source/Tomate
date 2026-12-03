@@ -1,0 +1,90 @@
+# Tomate (nombre en clave)
+
+Aplicación de transmisión en vivo para Linux/Wayland, escrita en Rust. Arquitectura en [docs/Arquitectura.md](docs/Arquitectura.md).
+
+## Preparar el entorno
+
+Requiere Flatpak con el remote Flathub. Se instala una sola vez (unos 3,5 GB de descarga):
+
+```bash
+flatpak install --system flathub org.flatpak.Builder org.gnome.Sdk//51 org.gnome.Platform//51 org.freedesktop.Sdk.Extension.rust-stable//26.08
+```
+
+El `vacompositor` de GStreamer 1.28 no mezcla el alfa por píxel y las fuentes web se verían opacas. `tools/gst-va` compila el plugin `va` con el parche de `patches/gst-plugins-bad/` (descarga el tarball oficial y comprueba su sha256) y lo deja en `target/gst-plugins/`, que `tools/sdk` pone en `GST_PLUGIN_PATH`. Se ejecuta una vez y cada vez que cambie el GStreamer del SDK:
+
+```bash
+tools/gst-va
+```
+
+CEF 158.0.6 no está en el repositorio (`third_party/` lo ignora git). Se descarga solo en la primera compilación con `tools/sdk`, que pone `CEF_PATH` en `third_party/cef-158.0.6/cef_linux_x86_64`. Si en esa carpeta no está la versión 158.0.6, el build script del crate `cef` (`cef-dll-sys`) descarga la distribución mínima para Linux de `cef-builds.spotifycdn.com`, comprueba su sha1 con el índice de CEF y la extrae en `third_party/cef-158.0.6/cef_linux_x86_64/158.0.6/cef_linux_x86_64/`. Ocupa unos 1,9 GB extraída. No prepares la carpeta a mano: si `CEF_PATH` existe pero no tiene el `archive.json` que escribe el crate, este la descarta y descarga de nuevo.
+
+```bash
+tools/sdk cargo build -p tomate-browser-host
+```
+
+El manifiesto de Flatpak toma CEF de esa misma carpeta, así que hay que compilar así al menos una vez antes de construir el Flatpak.
+
+## Trabajar
+
+Todo se compila dentro del SDK, para que todos usen las mismas versiones de GStreamer y GTK:
+
+```bash
+tools/sdk cargo build --workspace   # compilar
+tools/check                         # fmt y clippy, antes de cada commit
+tools/sdk                           # shell dentro del SDK
+```
+
+Para el editor, `rust-toolchain.toml` fija el Rust del host a la misma versión que el SDK.
+
+## Ejecutar la app
+
+`tomate` (crate `ui-gtk`) es la app: la UI y el núcleo en el mismo proceso. El núcleo lanza el motor (`tomate-engine`) y, si hay fuentes web, el browser-host (`tomate-browser-host`, fuera de Flatpak con `--no-sandbox`); los busca junto a su propio ejecutable, o en `TOMATE_ENGINE` y `TOMATE_BROWSER_HOST`.
+
+```bash
+tools/sdk cargo build --workspace
+tools/sdk target/debug/tomate
+```
+
+La configuración va en `$XDG_CONFIG_HOME/tomate/` (`settings.toml`, `collection.toml` y `profiles.toml`); `TOMATE_CONFIG_DIR` la cambia. Las stream keys no van ahí sino al almacén de secretos del sistema. Dentro del SDK el directorio personal es temporal, así que `tools/sdk` apunta las carpetas XDG a `target/sdk-home/`: allí quedan la configuración (`config/tomate/`), el llavero de oo7 (`data/keyrings/`) y la caché de GStreamer, separados de los del host. Ningún destino arranca solo al abrir la app.
+
+Para probar sin Twitch, un receptor local y un destino con servidor `rtmp://127.0.0.1:19352/live` y stream key `key`:
+
+```bash
+crates/engine/spike/rtmp-sink.sh 19352 /tmp/tomate-rx
+```
+
+Lo que el motor aún no hace aparece desactivado o no aparece: cámara, audio del escritorio, transiciones, offset de sincronía, medidores de nivel y estadísticas. El panel superior es la vista previa del programa que entrega el motor; mientras no llegan frames (motor arrancando o caído) muestra un esquema de la escena.
+
+## Probar el motor sin UI
+
+`tomate-dev` lanza el motor a través del supervisor del núcleo y le envía un spec escrito en TOML (ejemplo en `crates/core/dev/ejemplo.toml`, con receptores locales de `crates/engine/spike/rtmp-sink.sh`). Las stream keys no van en el archivo: la del destino `a` se lee de `TOMATE_DEV_KEY_A`.
+
+```bash
+tools/sdk cargo build --release --workspace
+tools/sdk env TOMATE_DEV_KEY_A=<key> target/release/tomate-dev crates/core/dev/ejemplo.toml
+```
+
+Órdenes por la entrada estándar: `reload` (relee el archivo), `start <destino>`, `stop <destino>`, `reload-web <fuente>` y `quit`. Ningún destino arranca solo. Las fuentes de pantalla abren el diálogo del portal. `TOMATE_VIDEO_PATH=software` fuerza la ruta de CPU (`compositor` + `x264enc`).
+
+Fuentes web: `crates/core/dev/web.toml` pone la página de prueba de `crates/browser-host/spike/` sobre unas barras. Una URL sin esquema es una ruta relativa al archivo; `TOMATE_DEV_URL_<ID>` la sustituye, para no escribir en el archivo el token de un widget real. `tomate-dev` lanza el browser-host cuando hay alguna fuente web (fuera de Flatpak con `--no-sandbox`) y el motor le declara las vistas. `TOMATE_WEB_CONSOLE=1` vuelca la consola de las páginas en el registro.
+
+```bash
+tools/sdk target/release/tomate-dev crates/core/dev/web.toml
+```
+
+Dentro de Flatpak, con el sandbox de Chromium por zypak y el plugin parcheado del manifiesto (las páginas de prueba se instalan en `/app/share/tomate-spike/`):
+
+```bash
+flatpak run --filesystem=<directorio del spec> --command=tomate-dev io.github.hone_source.Tomate <spec.toml>
+```
+
+## Flatpak
+
+`io.github.hone_source.Tomate.yml` es un manifiesto **de desarrollo**: la red está abierta al compilar, CEF sale de `third_party/` y no hay metainfo. Construye la app (orden por defecto), el motor, el browser-host con zypak, el plugin `va` parcheado, `tomate-dev` y los binarios de los spikes. Incluye una entrada de escritorio y un icono provisional (`data/`).
+
+```bash
+flatpak run org.flatpak.Builder --user --install --force-clean build-dir io.github.hone_source.Tomate.yml
+flatpak run io.github.hone_source.Tomate
+```
+
+Dentro de Flatpak la configuración va a `~/.var/app/io.github.hone_source.Tomate/config/tomate/` y las stream keys al llavero cifrado de `~/.var/app/io.github.hone_source.Tomate/data/keyrings/`, por el portal Secret.

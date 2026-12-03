@@ -1,0 +1,37 @@
+#!/bin/sh
+# Ejecuta un comando dentro del SDK de GNOME 51 con las extensiones rust-stable y llvm23 (libclang,
+# que necesita el bindgen de pipewire-rs).
+# Sin argumentos abre una shell interactiva. Uso: tools/sdk cargo build --workspace
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+
+if [ "$#" -eq 0 ]; then
+    set -- sh
+fi
+
+# Dentro del SDK, el directorio personal es temporal: sin esto, la configuración de la app, el
+# llavero de oo7 y la caché de plugins de GStreamer se perderían al salir. Viven en target/ (fuera
+# de git) y no tocan los del usuario en el host.
+home="$root/target/sdk-home"
+mkdir -p "$home/config" "$home/data" "$home/cache"
+
+exec flatpak run \
+    --share=network \
+    --device=dri \
+    --socket=wayland \
+    --share=ipc \
+    --socket=session-bus \
+    --filesystem=xdg-run/pipewire-0 \
+    --filesystem="$root" \
+    --cwd="$root" \
+    --env=CEF_PATH="$root/third_party/cef-158.0.6/cef_linux_x86_64" \
+    --env=GST_PLUGIN_PATH="$root/target/gst-plugins" \
+    --env=XDG_CONFIG_HOME="$home/config" \
+    --env=XDG_DATA_HOME="$home/data" \
+    --env=XDG_CACHE_HOME="$home/cache" \
+    --command=sh \
+    org.gnome.Sdk//51 \
+    -c '. /usr/lib/sdk/rust-stable/enable.sh; . /usr/lib/sdk/llvm23/enable.sh;
+        export LIBCLANG_PATH=/usr/lib/sdk/llvm23/lib CARGO_HOME="$PWD/target/cargo-home"; exec "$@"' \
+    sdk "$@"

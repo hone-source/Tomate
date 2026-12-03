@@ -1,0 +1,14 @@
+[package]
+name = "tomate-protocol"
+description = "Tipos de mensajes compartidos entre núcleo, motor, browser-host y UI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+rmp-serde.workspace = true
+serde_bytes.workspace = true
+rustix.workspace = true

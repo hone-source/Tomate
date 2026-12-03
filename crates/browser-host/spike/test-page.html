@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Spike Browser Source</title>
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  #box {
+    position: absolute; left: 20px; top: 20px; width: 100px; height: 100px;
+    background: rgba(0, 200, 255, 0.5);
+    animation: move 2s linear infinite alternate;
+  }
+  @keyframes move { to { left: 400px; } }
+  #v { position: absolute; left: 20px; top: 200px; width: 320px; height: 180px; }
+</style>
+<div id="box"></div>
+<video id="v" src="alpha.webm" autoplay loop muted playsinline></video>
+<script>
+  // Los mensajes [ALERT] llevan un contador y la hora de la página: el host
+  // comprueba que no se pierdan con la frecuencia reducida y mide la latencia.
+  let seq = 0;
+  setInterval(() => console.log(`[ALERT] seq=${seq++} t=${Date.now()}`), 2000);
+
+  const v = document.getElementById('v');
+  v.addEventListener('playing', () => console.log('[VIDEO] playing'));
+  v.addEventListener('error', () => console.log('[VIDEO] error code=' + (v.error && v.error.code)));
+  console.log('[VIDEO] canPlayType vp9=' + v.canPlayType('video/webm; codecs="vp9"'));
+
+  // Un tono de 440 Hz cada segundo para comprobar la captura de audio.
+  const ac = new AudioContext();
+  function beep() {
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    g.gain.value = 0.2;
+    o.frequency.value = 440;
+    o.connect(g).connect(ac.destination);
+    o.start();
+    o.stop(ac.currentTime + 0.2);
+  }
+  setInterval(beep, 1000);
+  console.log('[AUDIO] state=' + ac.state);
+</script>

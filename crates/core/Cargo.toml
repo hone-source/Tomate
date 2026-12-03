@@ -1,0 +1,24 @@
+[package]
+name = "tomate-core"
+description = "Núcleo: estado, persistencia, supervisión y reconciliación"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "tomate-dev"
+path = "src/bin/tomate-dev.rs"
+
+[[bin]]
+name = "tomate-secret-spike"
+path = "src/bin/secret-spike.rs"
+
+[dependencies]
+tomate-protocol.workspace = true
+serde.workspace = true
+ashpd.workspace = true
+toml.workspace = true
+oo7.workspace = true
+rustix.workspace = true

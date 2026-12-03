@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Spike: prueba de desgarro y reutilización de buffers</title>
+<style>html, body { margin: 0; overflow: hidden; }</style>
+<script>
+  // Un color aleatorio de relleno completo en cada frame de la página. Un frame entregado con la
+  // parte superior de un color y la inferior de otro delata un buffer escrito mientras se lee, y
+  // dos lecturas del mismo buffer con distinto color delatan que CEF lo reutilizó.
+  function f() {
+    const c = () => (Math.random() * 256) | 0;
+    document.documentElement.style.background = `rgb(${c()},${c()},${c()})`;
+    requestAnimationFrame(f);
+  }
+  f();
+</script>

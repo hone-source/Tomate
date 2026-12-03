@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Tomate
+Comment=Transmisión en vivo para Linux/Wayland
+Exec=tomate
+Icon=io.github.hone_source.Tomate
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=stream;streaming;twitch;rtmp;directo;
+StartupNotify=true

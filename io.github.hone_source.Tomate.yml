@@ -1,0 +1,129 @@
+# Manifiesto de DESARROLLO.
+# No es el manifiesto de publicación: la red está abierta durante la compilación,
+# CEF se toma de un directorio local ya verificado (third_party/) y no hay metainfo.
+#
+#   flatpak run org.flatpak.Builder --user --install --force-clean build-dir io.github.hone_source.Tomate.yml
+#   flatpak run io.github.hone_source.Tomate
+#
+# La orden por defecto es la app. El núcleo lanza tomate-engine y tomate-browser-host (por zypak,
+# con el sandbox de Chromium). Siguen instalados, con --command=: tomate-dev, tomate-browser-spike
+# (spike 1), tomate-secret-spike (spike 3) y
+# tomate-audio-spike (spike 4).
+app-id: io.github.hone_source.Tomate
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  # libclang para el bindgen de pipewire-rs; solo se usa al compilar.
+  - org.freedesktop.Sdk.Extension.llvm23
+command: tomate
+
+finish-args:
+  - --socket=wayland
+  - --device=dri
+  - --share=ipc
+  # Hito 2: destinos RTMP y PipeWire (pantalla y audio).
+  - --share=network
+  - --filesystem=xdg-run/pipewire-0
+  # vacompositor parcheado (módulo gst-va-premultiplied) por delante del del runtime.
+  - --env=GST_PLUGIN_PATH=/app/lib/gstreamer-1.0
+  # Dentro de Flatpak el browser-host va con el sandbox de Chromium (zypak).
+  - --env=TOMATE_BROWSER_SANDBOX=1
+
+modules:
+  # Hace que Chromium use el sandbox de Flatpak (no hay userns ni setuid).
+  - name: zypak
+    sources:
+      - type: git
+        url: https://github.com/refi64/zypak
+        tag: v2025.09
+        commit: 693a71c5ffa80ec9c9ce2ae03b1ccc493c698e53
+
+  # CEF 158.0.6 minimal, en el directorio que dejó el propio crate `cef`
+  # (con su archive.json). La versión de publicación usará URL + sha256.
+  - name: cef
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/lib/cef
+      - cp -a . /app/lib/cef/
+    cleanup:
+      - /lib/cef/include
+      - /lib/cef/libcef_dll
+      - /lib/cef/cmake
+      - /lib/cef/CMakeLists.txt
+    sources:
+      - type: dir
+        path: third_party/cef-158.0.6/cef_linux_x86_64/158.0.6/cef_linux_x86_64
+
+  # Plugin `va` de GStreamer con alfa premultiplicado en vacompositor (hito 2): sin él las fuentes
+  # web se ven opacas. Solo se instala el plugin, que enlaza con las bibliotecas de GStreamer del
+  # runtime: la versión del tarball tiene que ser la del runtime (1.28.6 en GNOME 51).
+  - name: gst-va-premultiplied
+    buildsystem: simple
+    build-commands:
+      - meson setup _build . --prefix=/app --buildtype=release -Dauto_features=disabled -Dva=enabled
+        -Dexamples=disabled -Dtests=disabled -Dintrospection=disabled -Dnls=disabled -Dgpl=enabled
+      - ninja -C _build sys/va/libgstva.so
+      - install -Dm755 _build/sys/va/libgstva.so /app/lib/gstreamer-1.0/libgstva.so
+    sources:
+      - type: archive
+        url: https://gstreamer.freedesktop.org/src/gst-plugins-bad/gst-plugins-bad-1.28.6.tar.xz
+        sha256: 6636f2c2289ceda52c4aba971338c81e2b5780d3381bd3673c1c116ec87587c3
+      - type: patch
+        path: patches/gst-plugins-bad/vacompositor-premultiplied-alpha.patch
+
+  - name: tomate
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm23/bin
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/tomate/cargo
+        CEF_PATH: /app/lib/cef
+        LIBCLANG_PATH: /usr/lib/sdk/llvm23/lib
+    build-commands:
+      - cargo build --release -p tomate-ui-gtk -p tomate-core -p tomate-engine -p tomate-browser-host
+        --bin tomate --bin tomate-dev --bin tomate-engine --bin tomate-browser-host
+        --bin tomate-browser-spike --bin tomate-secret-spike --bin tomate-audio-spike
+      - install -Dm755 target/release/tomate /app/bin/tomate
+      - install -Dm644 data/io.github.hone_source.Tomate.desktop
+        /app/share/applications/io.github.hone_source.Tomate.desktop
+      - install -Dm644 data/io.github.hone_source.Tomate.svg
+        /app/share/icons/hicolor/scalable/apps/io.github.hone_source.Tomate.svg
+      - install -Dm755 target/release/tomate-dev /app/bin/tomate-dev
+      - install -Dm755 target/release/tomate-secret-spike /app/bin/tomate-secret-spike
+      - install -Dm755 target/release/tomate-audio-spike /app/bin/tomate-audio-spike
+      - install -Dm755 target/release/tomate-engine /app/bin/tomate-engine
+      - install -Dm755 target/release/tomate-browser-host /app/lib/cef/tomate-browser-host
+      - install -Dm755 browser-host.sh /app/bin/tomate-browser-host
+      - install -Dm755 target/release/tomate-browser-spike /app/lib/cef/tomate-browser-spike
+      - install -Dm755 launcher.sh /app/bin/tomate-browser-spike
+      # Páginas de prueba: el renderizador en el sandbox de zypak no lee el directorio personal.
+      - install -Dm644 -t /app/share/tomate-spike crates/browser-host/spike/*.html
+        crates/browser-host/spike/alpha.webm
+    sources:
+      - type: dir
+        path: .
+        skip:
+          - target
+          - third_party
+          - build-dir
+          - repo
+          - spike-out
+          - .flatpak-builder
+          - .git
+      - type: script
+        dest-filename: launcher.sh
+        commands:
+          - export LD_LIBRARY_PATH=/app/lib/cef
+          - export ZYPAK_CEF_LIBRARY_PATH=/app/lib/cef/libcef.so
+          - export SPIKE_PAGE=file:///app/share/tomate-spike/test-page.html
+          - exec zypak-wrapper /app/lib/cef/tomate-browser-spike "$@"
+      - type: script
+        dest-filename: browser-host.sh
+        commands:
+          - export LD_LIBRARY_PATH=/app/lib/cef
+          - export ZYPAK_CEF_LIBRARY_PATH=/app/lib/cef/libcef.so
+          - exec zypak-wrapper /app/lib/cef/tomate-browser-host "$@"

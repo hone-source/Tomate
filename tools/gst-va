@@ -1,0 +1,48 @@
+#!/bin/sh
+# Compila el plugin `va` de GStreamer con el parche de alfa premultiplicado de `vacompositor`
+# (patches/gst-plugins-bad/) dentro del SDK y lo deja en target/gst-plugins/, que `tools/sdk` pone en
+# GST_PLUGIN_PATH. Sin el parche, `vacompositor` ignora el alfa por píxel y las fuentes web se ven
+# opacas (hito 2). La versión tiene que ser la del GStreamer del SDK.
+# Uso: tools/gst-va
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+ver=1.28.6
+sha=6636f2c2289ceda52c4aba971338c81e2b5780d3381bd3673c1c116ec87587c3
+url=https://gstreamer.freedesktop.org/src/gst-plugins-bad/gst-plugins-bad-$ver.tar.xz
+
+sdk_ver=$("$root/tools/sdk" gst-inspect-1.0 --version | sed -n 's/^GStreamer //p')
+if [ "$sdk_ver" != "$ver" ]; then
+    echo "El SDK trae GStreamer $sdk_ver y el parche es para $ver: actualiza ver y sha en $0" >&2
+    exit 1
+fi
+
+dl=$root/third_party/gst-plugins-bad-tarball
+tarball=$dl/gst-plugins-bad-$ver.tar.xz
+mkdir -p "$dl"
+if [ ! -f "$tarball" ]; then
+    curl -sSfL -o "$tarball.part" "$url"
+    mv "$tarball.part" "$tarball"
+fi
+echo "$sha  $tarball" | sha256sum -c --quiet
+
+build=$root/target/gst-va-build
+rm -rf "$build"
+mkdir -p "$build"
+tar -xJf "$tarball" -C "$build"
+src=$build/gst-plugins-bad-$ver
+for p in "$root"/patches/gst-plugins-bad/*.patch; do
+    patch -d "$src" -p1 --quiet < "$p"
+done
+
+"$root/tools/sdk" sh -c "
+    meson setup '$build/out' '$src' --buildtype=release -Dauto_features=disabled -Dva=enabled \
+        -Dexamples=disabled -Dtests=disabled -Dintrospection=disabled -Dnls=disabled -Dgpl=enabled \
+        > '$build/meson.log' &&
+    ninja -C '$build/out' sys/va/libgstva.so > '$build/ninja.log'"
+
+mkdir -p "$root/target/gst-plugins"
+cp "$build/out/sys/va/libgstva.so" "$root/target/gst-plugins/libgstva.so"
+"$root/tools/sdk" sh -c 'gst-inspect-1.0 vacompositor | grep -q premultiplied-alpha' ||
+    { echo "El plugin compilado no expone premultiplied-alpha" >&2; exit 1; }
+echo "Plugin va con alfa premultiplicado en target/gst-plugins/libgstva.so"

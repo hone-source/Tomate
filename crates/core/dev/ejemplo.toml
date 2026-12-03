@@ -1,0 +1,76 @@
+# Spec de ejemplo para `tomate-dev`. Sin stream keys: la del destino «a» se lee de
+# TOMATE_DEV_KEY_A al ejecutar `start a`. Los destinos apuntan a los receptores locales de
+# `crates/engine/spike/rtmp-sink.sh` (puertos 19351-19353).
+
+[canvas]
+width = 1920
+height = 1080
+fps = 30
+
+[program]
+scene = "principal"
+
+[[sources]]
+id = "pantalla"
+kind = { type = "screen" }
+
+[[sources]]
+id = "barras"
+kind = { type = "test_video", pattern = "smpte", width = 1280, height = 720 }
+
+[[sources]]
+id = "bola"
+kind = { type = "test_video", pattern = "ball", width = 640, height = 360 }
+
+[[sources]]
+id = "tono"
+kind = { type = "test_audio", freq_hz = 440 }
+
+[[sources]]
+id = "micro"
+kind = { type = "audio_capture" }
+
+[[scenes]]
+id = "principal"
+items = [
+    { source = "pantalla", z = 1 },
+    { source = "barras", rect = { x = 1340, y = 20, width = 560, height = 315 }, z = 2 },
+    { source = "micro" },
+]
+
+[[scenes]]
+id = "pausa"
+items = [
+    { source = "barras", z = 1 },
+    { source = "bola", rect = { x = 640, y = 360, width = 640, height = 360 }, z = 2 },
+    { source = "tono" },
+]
+
+[[profiles]]
+id = "1080p"
+video = { codec = "h264", width = 1920, height = 1080, bitrate_kbps = 6000, keyframe_interval_s = 2 }
+audio = { codec = "aac", bitrate_kbps = 128 }
+
+[[profiles]]
+id = "720p"
+video = { codec = "h264", width = 1280, height = 720, bitrate_kbps = 3000, keyframe_interval_s = 2 }
+audio = { codec = "aac", bitrate_kbps = 128 }
+
+# «a» y «b» comparten codificación (regla 13).
+[[destinations]]
+id = "a"
+url = "rtmp://127.0.0.1:19351/live"
+uses_key = true
+profile = "1080p"
+
+[[destinations]]
+id = "b"
+url = "rtmp://127.0.0.1:19352/live/key"
+uses_key = false
+profile = "1080p"
+
+[[destinations]]
+id = "c"
+url = "rtmp://127.0.0.1:19353/live/key"
+uses_key = false
+profile = "720p"

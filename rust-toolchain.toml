@@ -1,0 +1,5 @@
+# Misma versión que la extensión rust-stable//26.08 del SDK de GNOME 51.
+# Solo afecta al Rust del host (editor y rust-analyzer); la compilación usa el del SDK.
+[toolchain]
+channel = "1.98.0"
+components = ["clippy", "rustfmt", "rust-analyzer"]

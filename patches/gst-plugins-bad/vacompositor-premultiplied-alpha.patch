@@ -1,0 +1,76 @@
+diff --git a/sys/va/gstvacompositor.c b/sys/va/gstvacompositor.c
+index e46aa63..804cc4a 100644
+--- a/sys/va/gstvacompositor.c
++++ b/sys/va/gstvacompositor.c
+@@ -80,6 +80,7 @@ struct _GstVaCompositorPad
+   gint width;
+   gint height;
+   gdouble alpha;
++  gboolean premultiplied_alpha;
+ 
+   GstCaps *sinkpad_caps;
+   GstVideoInfo sinkpad_info;
+@@ -98,6 +99,7 @@ enum
+   PROP_PAD_WIDTH,
+   PROP_PAD_HEIGHT,
+   PROP_PAD_ALPHA,
++  PROP_PAD_PREMULTIPLIED_ALPHA,
+ };
+ 
+ #define DEFAULT_PAD_XPOS    0
+@@ -105,6 +107,7 @@ enum
+ #define DEFAULT_PAD_WIDTH   0
+ #define DEFAULT_PAD_HEIGHT  0
+ #define DEFAULT_PAD_ALPHA   1.0
++#define DEFAULT_PAD_PREMULTIPLIED_ALPHA FALSE
+ 
+ G_DEFINE_TYPE (GstVaCompositorPad, gst_va_compositor_pad,
+     GST_TYPE_VIDEO_AGGREGATOR_PAD);
+@@ -131,6 +134,9 @@ gst_va_compositor_pad_get_property (GObject * object, guint prop_id,
+     case PROP_PAD_ALPHA:
+       g_value_set_double (value, self->alpha);
+       break;
++    case PROP_PAD_PREMULTIPLIED_ALPHA:
++      g_value_set_boolean (value, self->premultiplied_alpha);
++      break;
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+       break;
+@@ -160,6 +166,9 @@ gst_va_compositor_pad_set_property (GObject * object, guint prop_id,
+     case PROP_PAD_ALPHA:
+       self->alpha = g_value_get_double (value);
+       break;
++    case PROP_PAD_PREMULTIPLIED_ALPHA:
++      self->premultiplied_alpha = g_value_get_boolean (value);
++      break;
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+       break;
+@@ -191,6 +200,7 @@ gst_va_compositor_pad_init (GstVaCompositorPad * self)
+   self->width = DEFAULT_PAD_WIDTH;
+   self->height = DEFAULT_PAD_HEIGHT;
+   self->alpha = DEFAULT_PAD_ALPHA;
++  self->premultiplied_alpha = DEFAULT_PAD_PREMULTIPLIED_ALPHA;
+ 
+   self->sinkpad_caps = NULL;
+ }
+@@ -228,6 +238,11 @@ gst_va_compositor_pad_class_init (GstVaCompositorPadClass * klass)
+       g_param_spec_double ("alpha", "Alpha", "Alpha of the picture", 0.0, 1.0,
+           DEFAULT_PAD_ALPHA,
+           G_PARAM_READWRITE | GST_PARAM_CONTROLLABLE | G_PARAM_STATIC_STRINGS));
++  g_object_class_install_property (gobject_class, PROP_PAD_PREMULTIPLIED_ALPHA,
++      g_param_spec_boolean ("premultiplied-alpha", "Premultiplied alpha",
++          "The picture carries premultiplied alpha and is blended per pixel "
++          "(if the driver supports it)", DEFAULT_PAD_PREMULTIPLIED_ALPHA,
++          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+ 
+   /* Don't use mapped video frames.  Handle video buffers directly */
+   vaggpad_class->prepare_frame = NULL;
+@@ -959,6 +974,7 @@ gst_va_compositor_sample_next (gpointer data)
+             ? GST_VIDEO_INFO_HEIGHT (&vaggpad->info) : pad->height,
+       },
+       .alpha = pad->alpha,
++      .premultiplied_alpha = pad->premultiplied_alpha,
+     };
+     /* *INDENT-ON* */
+     GST_OBJECT_UNLOCK (vaggpad);

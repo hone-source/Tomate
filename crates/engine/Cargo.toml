@@ -1,0 +1,35 @@
+[package]
+name = "tomate-engine"
+description = "Motor de medios (GStreamer). Único crate que depende de gstreamer-rs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "tomate-engine"
+path = "src/main.rs"
+
+[[bin]]
+name = "tomate-engine-spike"
+path = "src/bin/spike.rs"
+
+[[bin]]
+name = "tomate-audio-spike"
+path = "src/bin/audio-spike.rs"
+
+[dependencies]
+tomate-protocol.workspace = true
+gstreamer.workspace = true
+gstreamer-app.workspace = true
+gstreamer-video.workspace = true
+gstreamer-allocators.workspace = true
+# Solo lo usa el binario del spike.
+ashpd.workspace = true
+
+# Audio por aplicación: registro y enlaces de PipeWire (y el spike 4).
+pipewire.workspace = true
+
+# Enlace de medios con el browser-host (DMA-BUF y memfd por SCM_RIGHTS) y vista previa (memfd).
+rustix.workspace = true

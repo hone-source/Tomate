@@ -1,0 +1,49 @@
+# Spec de prueba de las fuentes web para `tomate-dev` (hito 2). Las URLs sin esquema son rutas
+# relativas a este archivo; `TOMATE_DEV_URL_<ID>` las sustituye (por ejemplo, para un widget real
+# con token). Destino «b» en el receptor local de `crates/engine/spike/rtmp-sink.sh` (puerto 19352).
+
+[canvas]
+width = 1920
+height = 1080
+fps = 30
+
+[program]
+scene = "con-web"
+
+[[sources]]
+id = "barras"
+kind = { type = "test_video", pattern = "smpte", width = 1920, height = 1080 }
+
+[[sources]]
+id = "web"
+kind = { type = "browser", url = "../../browser-host/spike/test-page.html", width = 800, height = 450 }
+
+[[sources]]
+id = "tono"
+kind = { type = "test_audio", freq_hz = 0 }
+
+[[scenes]]
+id = "con-web"
+items = [
+    { source = "barras", z = 1 },
+    { source = "web", rect = { x = 560, y = 315, width = 800, height = 450 }, z = 2 },
+    { source = "tono" },
+]
+
+[[scenes]]
+id = "sin-web"
+items = [
+    { source = "barras", z = 1 },
+    { source = "tono" },
+]
+
+[[profiles]]
+id = "1080p"
+video = { codec = "h264", width = 1920, height = 1080, bitrate_kbps = 6000, keyframe_interval_s = 2 }
+audio = { codec = "aac", bitrate_kbps = 128 }
+
+[[destinations]]
+id = "b"
+url = "rtmp://127.0.0.1:19352/live/key"
+uses_key = false
+profile = "1080p"

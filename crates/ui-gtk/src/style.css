@@ -1,0 +1,60 @@
+/* Estilos de la UI. Colores de libadwaita, válidos en claro y oscuro. */
+
+.dock-title {
+  padding: 10px 12px 4px 12px;
+}
+
+.dock-footer {
+  padding: 3px;
+}
+
+.dock list {
+  background: transparent;
+}
+
+.pill {
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 0.8em;
+  font-weight: bold;
+  background-color: alpha(currentColor, 0.12);
+}
+
+.pill.connecting,
+.pill.reconnecting {
+  background-color: var(--warning-bg-color);
+  color: var(--warning-fg-color);
+}
+
+.pill.live {
+  background-color: var(--success-bg-color);
+  color: var(--success-fg-color);
+}
+
+.pill.failed,
+.pill.on-air {
+  background-color: var(--destructive-bg-color);
+  color: var(--destructive-fg-color);
+}
+
+.pill.program {
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+}
+
+.live-indicator {
+  border-radius: 6px;
+  padding: 2px 10px;
+  font-weight: bold;
+  background-color: var(--destructive-bg-color);
+  color: var(--destructive-fg-color);
+}
+
+.statusbar {
+  padding: 4px 12px;
+  font-size: 0.9em;
+}
+
+.mixer-strip {
+  padding: 6px 10px;
+}
