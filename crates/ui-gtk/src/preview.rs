@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib};
+use tomate_core::PreviewImage;
 use tomate_core::client::{Command, ProcessState, Rect, Snapshot, SourceKind};
-use tomate_core::preview::PreviewImage;
 
 use crate::ctx::Ctx;
 
