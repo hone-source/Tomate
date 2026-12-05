@@ -46,7 +46,7 @@ Los cinco crates de `crates/` y su papel están en la sección 11 de [docs/Arqui
 | `core` | `client` (frontera con la UI), `runtime` (el hilo del núcleo: órdenes, destinos, pantallas, procesos hijos e instantánea), `model` (documento del usuario, edición y persistencia), `spec` (spec del motor, regla 8 y derivación desde el documento), `processes` (supervisión del motor, del browser-host, enlace de medios y vista previa) y `services` (portal y almacén de secretos) |
 | `engine` | `reconcile` (spec → estado real, por tipo de objeto), `sources` (fuentes, su paso a `P`, fuentes web y audio por aplicación), `production` (pipeline `P`, reparto de paquetes y vista previa), `destinations` (supervisor y pipeline de salida de cada destino), `scene`, `probe` y `ctx` |
 | `browser-host` | `link` (canales con el núcleo y el motor), `views` (vistas web) y `handlers` (CEF) |
-| `ui-gtk` | `window`, `panels` (escenas, fuentes, propiedades, mezclador y destinos), `settings`, `preview`, `labels` (textos, iconos y CSS con que se presentan los datos del núcleo) y `widgets` |
+| `ui-gtk` | Componentes de Relm4: `window` (raíz), `panels` (escenas, fuentes, propiedades, mezclador y destinos), `settings`, `preview` y `toasts`; `core_link` (órdenes al núcleo y reparto de cada instantánea), `labels` (textos, iconos y CSS con que se presentan los datos del núcleo), `widgets` y `style.css` (tema propio) |
 
 Herramientas de desarrollo: `tomate-dev` (el motor sin la UI) con los specs y páginas de `dev/`, y `tools/rtmp-sink` como receptor RTMP local.
 
