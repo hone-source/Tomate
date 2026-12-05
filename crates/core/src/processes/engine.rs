@@ -1,4 +1,4 @@
-//! Lanzamiento y supervisión del proceso del motor (reglas 5 y 6), sobre [`crate::child`].
+//! Lanzamiento y supervisión del proceso del motor, sobre [`super::child`].
 //!
 //! Si el motor muere o deja de latir, el supervisor lo relanza y le reenvía los remotos de
 //! PipeWire, las stream keys de los destinos habilitados, el enlace con el browser-host, un canal de
@@ -13,9 +13,9 @@ use tomate_protocol::PROTOCOL_VERSION;
 use tomate_protocol::engine::{CoreToEngine, EngineSpec, EngineToCore, Id, Secret};
 use tomate_protocol::wire;
 
-use crate::child::{ChildEvent, Hooks, Link, Protocol, Supervisor};
-use crate::media_link::MediaLink;
-use crate::preview::{self, PreviewSink};
+use super::child::{ChildEvent, Hooks, Link, Protocol, Supervisor};
+use super::media_link::MediaLink;
+use super::preview::{self, PreviewSink};
 
 /// Lo que el supervisor del motor publica hacia el resto del núcleo.
 pub type HostEvent = ChildEvent<EngineToCore>;
