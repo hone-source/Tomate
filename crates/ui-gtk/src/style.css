@@ -1,60 +1,451 @@
-/* Estilos de la UI. Colores de libadwaita, válidos en claro y oscuro. */
+/* Tema de Tomate: oscuro y compacto, de herramienta de producción. Se aplica con prioridad de
+ * aplicación sobre el tema por defecto de GTK (forzado a oscuro en `lib.rs`). La paleta se define
+ * en cada ventana: los diálogos también lo son. */
 
-.dock-title {
-  padding: 10px 12px 4px 12px;
+window,
+tooltip {
+  --bg: #1c1d21;
+  --panel: #24262b;
+  --panel-title: #2b2e34;
+  --border: #383b43;
+  --header: #151619;
+  --field: #16171a;
+  --control: #31343b;
+  --control-hover: #3a3e46;
+  --control-active: #43474f;
+  --fg: #dcdfe4;
+  --dim: #8d929b;
+  --accent: #3b82c4;
+  --accent-fg: #ffffff;
+  --live: #c93838;
+  --success: #3d9a58;
+  --warning: #c98b1e;
+  --selection: #2f4f70;
 }
 
-.dock-footer {
-  padding: 3px;
+window {
+  background-color: var(--bg);
+  color: var(--fg);
+  font-size: 10pt;
 }
 
-.dock list {
+tooltip {
+  background-color: var(--header);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+/* ───────── Cabecera ───────── */
+
+headerbar {
+  min-height: 34px;
+  padding: 0 6px;
+  background: var(--header);
+  border-bottom: 1px solid var(--border);
+  box-shadow: none;
+}
+
+headerbar .title {
+  font-weight: bold;
+}
+
+headerbar .subtitle {
+  font-size: 0.85em;
+  color: var(--dim);
+}
+
+windowcontrols > button {
+  min-width: 22px;
+  min-height: 22px;
+  margin: 0 1px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
   background: transparent;
 }
 
-.pill {
-  border-radius: 999px;
+windowcontrols > button > image {
+  padding: 3px;
+  background: none;
+  box-shadow: none;
+}
+
+windowcontrols > button:hover {
+  background: var(--control-hover);
+}
+
+windowcontrols > button.close:hover {
+  background: var(--live);
+}
+
+/* ───────── Controles ───────── */
+
+button {
+  min-height: 22px;
+  min-width: 22px;
   padding: 1px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--control);
+  color: var(--fg);
+  box-shadow: none;
+}
+
+button:hover {
+  background: var(--control-hover);
+}
+
+button:active,
+button:checked {
+  background: var(--control-active);
+}
+
+button.image-button,
+menubutton > button.image-button {
+  padding: 1px 3px;
+}
+
+button.flat,
+menubutton.flat > button {
+  border-color: transparent;
+  background: transparent;
+}
+
+button.flat:hover,
+menubutton.flat > button:hover {
+  background: var(--control-hover);
+}
+
+button.suggested-action {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--accent-fg);
+}
+
+button.suggested-action:hover {
+  background: shade(#3b82c4, 1.12);
+}
+
+button.destructive-action {
+  background: var(--live);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+button.destructive-action:hover {
+  background: shade(#c93838, 1.12);
+}
+
+button:disabled,
+entry:disabled,
+spinbutton:disabled,
+passwordentry:disabled,
+dropdown:disabled,
+switch:disabled,
+scale:disabled {
+  opacity: 0.45;
+}
+
+entry,
+spinbutton,
+passwordentry {
+  min-height: 22px;
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--field);
+  color: var(--fg);
+  box-shadow: none;
+}
+
+entry:focus-within,
+spinbutton:focus-within,
+passwordentry:focus-within {
+  border-color: var(--accent);
+  outline: none;
+}
+
+spinbutton {
+  padding: 0;
+}
+
+spinbutton > text {
+  padding: 0 6px;
+}
+
+spinbutton > button {
+  min-height: 20px;
+  min-width: 20px;
+  padding: 0 4px;
+  border: none;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+
+dropdown > button {
+  min-height: 22px;
+  padding: 0 6px;
+}
+
+switch {
+  min-width: 32px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--control);
+}
+
+switch:checked {
+  background: var(--accent);
+}
+
+switch > slider {
+  min-width: 14px;
+  min-height: 14px;
+  margin: 1px;
+  border-radius: 50%;
+  background: var(--fg);
+  box-shadow: none;
+}
+
+scale {
+  padding: 4px 6px;
+  min-height: 12px;
+}
+
+scale > trough {
+  min-height: 4px;
+  border-radius: 2px;
+  background: var(--field);
+}
+
+scale > trough > highlight {
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+scale > trough > slider {
+  min-width: 12px;
+  min-height: 12px;
+  margin: -5px;
+  border-radius: 50%;
+  background: var(--fg);
+  box-shadow: none;
+}
+
+scale marks mark indicator {
+  min-height: 3px;
+  color: var(--dim);
+}
+
+popover > contents {
+  padding: 3px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--fg);
+}
+
+popover.menu modelbutton {
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 3px;
+}
+
+separator {
+  background: var(--border);
+  min-width: 1px;
+  min-height: 1px;
+}
+
+scrollbar slider {
+  min-width: 6px;
+  min-height: 6px;
+}
+
+/* ───────── Paneles ───────── */
+
+.dock {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.dock-title {
+  padding: 3px 8px;
+  background: var(--panel-title);
+  border-bottom: 1px solid var(--border);
+  font-weight: bold;
+  font-size: 0.9em;
+}
+
+.dock-footer {
+  padding: 2px;
+  border-top: 1px solid var(--border);
+}
+
+.dock-footer button {
+  min-height: 20px;
+  min-width: 20px;
+}
+
+list.dock-list,
+.dock-list {
+  background: transparent;
+}
+
+.dock-list > row {
+  min-height: 24px;
+  padding: 2px 6px;
+  border-radius: 0;
+}
+
+.dock-list > row:hover {
+  background: alpha(#ffffff, 0.04);
+}
+
+.dock-list > row:selected {
+  background: var(--selection);
+}
+
+.dest-row {
+  padding: 2px 0;
+}
+
+.mixer-strip {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+paned > separator {
+  min-height: 4px;
+  background: var(--bg);
+}
+
+/* ───────── Barra de estado ───────── */
+
+.statusbar {
+  padding: 2px 8px;
+  font-size: 0.85em;
+  background: var(--header);
+  border-top: 1px solid var(--border);
+}
+
+/* ───────── Diálogos ───────── */
+
+.dialog-content {
+  padding: 10px 12px;
+}
+
+stacksidebar {
+  background: var(--panel);
+}
+
+stacksidebar row {
+  min-height: 26px;
+  padding: 0 10px;
+}
+
+stacksidebar row:selected {
+  background: var(--selection);
+}
+
+.field-label {
+  color: var(--dim);
+}
+
+.group {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--panel);
+}
+
+.lock-banner {
+  padding: 4px 8px;
+  border-radius: 3px;
+  background: alpha(#c98b1e, 0.18);
+  color: var(--warning);
+}
+
+.toast {
+  padding: 4px 4px 4px 12px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--header);
+  color: var(--fg);
+}
+
+/* ───────── Clases de texto ───────── */
+
+.heading {
+  font-weight: bold;
+}
+
+.title-2 {
+  font-weight: bold;
+  font-size: 1.4em;
+}
+
+.caption,
+.caption-heading {
+  font-size: 0.85em;
+}
+
+.caption-heading {
+  font-weight: bold;
+}
+
+.dim-label {
+  color: var(--dim);
+  opacity: 1;
+}
+
+.numeric {
+  font-feature-settings: "tnum";
+}
+
+.warning {
+  color: var(--warning);
+}
+
+/* ───────── Píldoras de estado ───────── */
+
+.pill {
+  border-radius: 3px;
+  padding: 0 6px;
   font-size: 0.8em;
   font-weight: bold;
-  background-color: alpha(currentColor, 0.12);
+  background-color: alpha(currentColor, 0.14);
 }
 
 .pill.connecting,
 .pill.reconnecting {
-  background-color: var(--warning-bg-color);
-  color: var(--warning-fg-color);
+  background-color: var(--warning);
+  color: #1c1d21;
 }
 
 .pill.live {
-  background-color: var(--success-bg-color);
-  color: var(--success-fg-color);
+  background-color: var(--success);
+  color: #ffffff;
 }
 
 .pill.failed,
 .pill.on-air {
-  background-color: var(--destructive-bg-color);
-  color: var(--destructive-fg-color);
+  background-color: var(--live);
+  color: #ffffff;
 }
 
 .pill.program {
-  background-color: var(--accent-bg-color);
-  color: var(--accent-fg-color);
+  background-color: var(--accent);
+  color: var(--accent-fg);
 }
 
 .live-indicator {
-  border-radius: 6px;
-  padding: 2px 10px;
+  border-radius: 3px;
+  padding: 1px 8px;
   font-weight: bold;
-  background-color: var(--destructive-bg-color);
-  color: var(--destructive-fg-color);
-}
-
-.statusbar {
-  padding: 4px 12px;
-  font-size: 0.9em;
-}
-
-.mixer-strip {
-  padding: 6px 10px;
+  background-color: var(--live);
+  color: #ffffff;
 }

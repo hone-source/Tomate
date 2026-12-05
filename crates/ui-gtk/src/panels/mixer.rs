@@ -2,42 +2,94 @@
 //! de las Browser Sources). Volumen y silencio; los medidores de nivel llegarán cuando el motor
 //! publique los niveles como eventos.
 
-use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gtk::prelude::*;
-use tomate_core::client::{Command, Id};
+use relm4::factory::FactoryVecDeque;
+use relm4::prelude::*;
+use tomate_core::client::{Command, Id, Snapshot};
 
-use crate::ctx::Ctx;
-use crate::widgets::{db, dock};
+use crate::core_link::CoreLink;
+use crate::widgets::db;
 
 const MIN_DB: f64 = -60.0;
 const MAX_DB: f64 = 6.0;
 
-struct Strip {
-    id: Id,
-    name: String,
-    root: gtk::Box,
-    volume: gtk::Scale,
-    value: gtk::Label,
-    mute: gtk::ToggleButton,
-    hidden: gtk::Label,
+#[derive(Debug)]
+pub enum MixerMsg {
+    Snapshot(Arc<Snapshot>),
 }
 
-pub fn build(ctx: &Rc<Ctx>) -> gtk::Box {
-    let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let empty = gtk::Label::new(Some("La escena no tiene fuentes de audio"));
-    empty.add_css_class("dim-label");
-    empty.set_margin_top(24);
-    column.append(&empty);
-    let strips: Rc<RefCell<Vec<Strip>>> = Rc::default();
+pub struct Mixer {
+    link: Rc<CoreLink>,
+    strips: FactoryVecDeque<Strip>,
+    /// (id, nombre) de las tiras actuales: si cambia, se reconstruyen.
+    keys: Vec<(Id, String)>,
+}
 
-    let panel = dock("Mezclador de audio", &column, None);
-    panel.set_hexpand(true);
-    panel.set_size_request(300, -1);
+#[relm4::component(pub)]
+impl SimpleComponent for Mixer {
+    type Init = Rc<CoreLink>;
+    type Input = MixerMsg;
+    type Output = ();
 
-    let ctx2 = ctx.clone();
-    ctx.listen(move |s| {
+    view! {
+        gtk::Box {
+            set_orientation: gtk::Orientation::Vertical,
+            set_size_request: (280, -1),
+            set_hexpand: true,
+            add_css_class: "dock",
+
+            gtk::Label {
+                set_label: "Mezclador de audio",
+                set_xalign: 0.0,
+                add_css_class: "dock-title",
+            },
+            gtk::ScrolledWindow {
+                set_hscrollbar_policy: gtk::PolicyType::Never,
+                set_vexpand: true,
+
+                gtk::Box {
+                    set_orientation: gtk::Orientation::Vertical,
+
+                    gtk::Label {
+                        set_label: "La escena no tiene fuentes de audio",
+                        set_margin_top: 16,
+                        add_css_class: "dim-label",
+                        #[watch]
+                        set_visible: model.keys.is_empty(),
+                    },
+                    #[local_ref]
+                    column -> gtk::Box {
+                        set_orientation: gtk::Orientation::Vertical,
+                    },
+                },
+            },
+        }
+    }
+
+    fn init(
+        link: Rc<CoreLink>,
+        root: Self::Root,
+        sender: ComponentSender<Self>,
+    ) -> ComponentParts<Self> {
+        let strips = FactoryVecDeque::builder()
+            .launch(gtk::Box::default())
+            .detach();
+        link.subscribe(sender.input_sender(), MixerMsg::Snapshot);
+        let model = Mixer {
+            link,
+            strips,
+            keys: Vec::new(),
+        };
+        let column = model.strips.widget();
+        let widgets = view_output!();
+        ComponentParts { model, widgets }
+    }
+
+    fn update(&mut self, msg: MixerMsg, _: ComponentSender<Self>) {
+        let MixerMsg::Snapshot(s) = msg;
         let items: Vec<_> = s
             .program_scene()
             .map(|sc| {
@@ -48,111 +100,153 @@ pub fn build(ctx: &Rc<Ctx>) -> gtk::Box {
                     .collect()
             })
             .unwrap_or_default();
-        let same = {
-            let strips = strips.borrow();
-            strips.len() == items.len()
-                && strips
-                    .iter()
-                    .zip(&items)
-                    .all(|(st, (_, src))| st.id == src.id && st.name == src.name)
-        };
-        if !same {
-            for st in strips.borrow_mut().drain(..) {
-                column.remove(&st.root);
+        let keys: Vec<(Id, String)> = items
+            .iter()
+            .map(|(_, src)| (src.id.clone(), src.name.clone()))
+            .collect();
+        let mut strips = self.strips.guard();
+        if keys != self.keys {
+            strips.clear();
+            for (id, name) in &keys {
+                strips.push_back((self.link.clone(), id.clone(), name.clone()));
             }
-            let mut new = Vec::new();
-            for (_, src) in &items {
-                let st = build_strip(&ctx2, &src.id, &src.name);
-                column.append(&st.root);
-                new.push(st);
-            }
-            *strips.borrow_mut() = new;
+            self.keys = keys;
         }
-        empty.set_visible(items.is_empty());
-        for (st, (item, src)) in strips.borrow().iter().zip(&items) {
-            if (st.volume.value() - src.volume_db).abs() > 0.01 {
-                st.volume.set_value(src.volume_db);
+        for (i, (item, src)) in items.iter().enumerate() {
+            if let Some(st) = strips.get_mut(i) {
+                st.volume_db = src.volume_db;
+                st.muted = src.muted;
+                st.in_scene = item.visible;
             }
-            st.value.set_label(&db(src.volume_db));
-            st.mute.set_active(src.muted);
-            st.mute.set_icon_name(if src.muted {
-                "audio-volume-muted-symbolic"
-            } else {
-                "audio-volume-high-symbolic"
-            });
-            st.hidden.set_visible(!item.visible);
-            st.root.set_opacity(if item.visible { 1.0 } else { 0.55 });
         }
-        true
-    });
-    panel
+    }
 }
 
-fn build_strip(ctx: &Rc<Ctx>, id: &str, name: &str) -> Strip {
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    root.add_css_class("mixer-strip");
+#[derive(Debug)]
+pub enum StripMsg {
+    Volume(f64),
+    Muted(bool),
+}
 
-    let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let label = gtk::Label::builder()
-        .label(name)
-        .xalign(0.0)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .build();
-    let hidden = gtk::Label::new(Some("oculta en la escena"));
-    hidden.add_css_class("caption");
-    hidden.add_css_class("dim-label");
-    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    spacer.set_hexpand(true);
-    let value = gtk::Label::new(None);
-    value.add_css_class("caption");
-    value.add_css_class("numeric");
-    top.append(&label);
-    top.append(&hidden);
-    top.append(&spacer);
-    top.append(&value);
-    root.append(&top);
+pub struct Strip {
+    link: Rc<CoreLink>,
+    id: Id,
+    name: String,
+    volume_db: f64,
+    muted: bool,
+    /// Visible en la escena; una fuente oculta sigue sonando y se muestra atenuada.
+    in_scene: bool,
+}
 
-    let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    let mute = gtk::ToggleButton::builder()
-        .tooltip_text("Silenciar")
-        .valign(gtk::Align::Center)
-        .build();
-    mute.add_css_class("flat");
-    mute.connect_toggled({
-        let (ctx, id) = (ctx.clone(), id.to_string());
-        move |b| {
-            ctx.send(Command::SetMuted {
-                source: id.clone(),
-                muted: b.is_active(),
-            });
+#[relm4::factory(pub)]
+impl FactoryComponent for Strip {
+    type Init = (Rc<CoreLink>, Id, String);
+    type Input = StripMsg;
+    type Output = ();
+    type CommandOutput = ();
+    type ParentWidget = gtk::Box;
+
+    view! {
+        gtk::Box {
+            set_orientation: gtk::Orientation::Vertical,
+            set_spacing: 2,
+            add_css_class: "mixer-strip",
+            #[watch]
+            set_opacity: if self.in_scene { 1.0 } else { 0.55 },
+
+            gtk::Box {
+                set_spacing: 6,
+
+                gtk::Label {
+                    set_label: &self.name,
+                    set_xalign: 0.0,
+                    set_ellipsize: gtk::pango::EllipsizeMode::End,
+                },
+                gtk::Label {
+                    set_label: "oculta en la escena",
+                    add_css_class: "caption",
+                    add_css_class: "dim-label",
+                    #[watch]
+                    set_visible: !self.in_scene,
+                },
+                gtk::Box {
+                    set_hexpand: true,
+                },
+                gtk::Label {
+                    add_css_class: "caption",
+                    add_css_class: "numeric",
+                    #[watch]
+                    set_label: &db(self.volume_db),
+                },
+            },
+            gtk::Box {
+                set_spacing: 4,
+
+                gtk::ToggleButton {
+                    set_tooltip_text: Some("Silenciar"),
+                    set_valign: gtk::Align::Center,
+                    add_css_class: "flat",
+                    #[watch]
+                    #[block_signal(mute_toggled)]
+                    set_active: self.muted,
+                    #[watch]
+                    set_icon_name: if self.muted {
+                        "audio-volume-muted-symbolic"
+                    } else {
+                        "audio-volume-high-symbolic"
+                    },
+                    connect_toggled[sender] => move |b| {
+                        let _ = sender.input_sender().send(StripMsg::Muted(b.is_active()));
+                    } @mute_toggled,
+                },
+                gtk::Scale::with_range(gtk::Orientation::Horizontal, MIN_DB, MAX_DB, 0.5) {
+                    set_draw_value: false,
+                    set_hexpand: true,
+                    set_tooltip_text: Some("Volumen"),
+                    add_mark: (0.0, gtk::PositionType::Bottom, None),
+                    #[watch]
+                    #[block_signal(volume_changed)]
+                    set_value: self.volume_db,
+                    connect_value_changed[sender] => move |s| {
+                        let _ = sender.input_sender().send(StripMsg::Volume(s.value()));
+                    } @volume_changed,
+                },
+            },
         }
-    });
-    let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, MIN_DB, MAX_DB, 0.5);
-    volume.set_draw_value(false);
-    volume.set_hexpand(true);
-    volume.add_mark(0.0, gtk::PositionType::Bottom, None);
-    volume.set_tooltip_text(Some("Volumen"));
-    volume.connect_value_changed({
-        let (ctx, id) = (ctx.clone(), id.to_string());
-        move |s| {
-            ctx.send(Command::SetVolume {
-                source: id.clone(),
-                db: s.value(),
-            });
-        }
-    });
-    bottom.append(&mute);
-    bottom.append(&volume);
-    root.append(&bottom);
-    root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    }
 
-    Strip {
-        id: id.to_string(),
-        name: name.to_string(),
-        root,
-        volume,
-        value,
-        mute,
-        hidden,
+    fn init_model(
+        (link, id, name): (Rc<CoreLink>, Id, String),
+        _: &DynamicIndex,
+        _: FactorySender<Self>,
+    ) -> Self {
+        Strip {
+            link,
+            id,
+            name,
+            volume_db: 0.0,
+            muted: false,
+            in_scene: true,
+        }
+    }
+
+    fn update(&mut self, msg: StripMsg, _: FactorySender<Self>) {
+        match msg {
+            StripMsg::Volume(db) if (db - self.volume_db).abs() > 0.01 => {
+                self.volume_db = db;
+                self.link.send(Command::SetVolume {
+                    source: self.id.clone(),
+                    db,
+                });
+            }
+            StripMsg::Muted(muted) if muted != self.muted => {
+                self.muted = muted;
+                self.link.send(Command::SetMuted {
+                    source: self.id.clone(),
+                    muted,
+                });
+            }
+            StripMsg::Volume(_) | StripMsg::Muted(_) => {}
+        }
     }
 }

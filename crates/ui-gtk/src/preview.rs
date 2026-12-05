@@ -4,16 +4,18 @@
 //! fuente de vídeo visible. La UI pide la vista previa solo mientras la ve: al ocultarse o
 //! suspenderse la ventana, el motor quita la rama.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib};
+use relm4::prelude::*;
 use tomate_core::PreviewImage;
 use tomate_core::client::{Command, ProcessState, Rect, Snapshot, SourceKind};
 
-use crate::ctx::Ctx;
+use crate::core_link::CoreLink;
 
 /// Sin frames durante este tiempo, se vuelve al esquema: no se deja una imagen congelada.
 const STALE: Duration = Duration::from_millis(1000);
@@ -40,97 +42,215 @@ struct State {
     engine_up: bool,
 }
 
-pub fn build(ctx: &Rc<Ctx>) -> gtk::Widget {
-    let schema = gtk::DrawingArea::builder()
-        .hexpand(true)
-        .vexpand(true)
-        .build();
-    let picture = gtk::Picture::builder()
-        .content_fit(gtk::ContentFit::Fill)
-        .can_shrink(true)
-        .can_target(false)
-        .visible(false)
-        .build();
-    let hud = gtk::DrawingArea::builder().can_target(false).build();
-    let overlay = gtk::Overlay::new();
-    overlay.set_child(Some(&schema));
-    overlay.add_overlay(&picture);
-    overlay.add_overlay(&hud);
-
-    let frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
-    frame.set_child(Some(&overlay));
-    frame.set_margin_top(12);
-    frame.set_margin_start(12);
-    frame.set_margin_end(12);
-    frame.set_size_request(-1, 240);
-
-    let state = Rc::new(RefCell::new(State::default()));
-    schema.set_draw_func({
-        let state = state.clone();
-        move |_, cr, w, h| {
-            let _ = draw_schema(cr, f64::from(w), f64::from(h), &state.borrow());
-        }
-    });
-    hud.set_draw_func({
-        let state = state.clone();
-        move |_, cr, w, h| {
-            let _ = draw_hud(cr, f64::from(w), f64::from(h), &state.borrow());
-        }
-    });
-
-    let last_frame: Rc<Cell<Option<Instant>>> = Rc::default();
-    ctx.on_preview({
-        let (picture, last_frame, state) = (picture.clone(), last_frame.clone(), state.clone());
-        move |img| {
-            if !state.borrow().engine_up {
-                return;
-            }
-            picture.set_paintable(Some(&texture(img)));
-            picture.set_visible(true);
-            last_frame.set(Some(Instant::now()));
-        }
-    });
-    // Vuelta al esquema si los frames dejan de llegar.
-    glib::timeout_add_local(Duration::from_millis(250), {
-        let (picture, last_frame) = (picture.downgrade(), last_frame.clone());
-        move || {
-            let Some(picture) = picture.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            if last_frame.get().is_none_or(|t| t.elapsed() > STALE) {
-                hide(&picture, &last_frame);
-            }
-            glib::ControlFlow::Continue
-        }
-    });
-
-    let widget: gtk::Widget = frame.clone().upcast();
-    track_visibility(ctx, &widget);
-    ctx.listen(move |s| {
-        let mut st = state.borrow_mut();
-        st.program_name = s
-            .program_scene()
-            .map(|sc| sc.name.clone())
-            .unwrap_or_default();
-        st.items = items_for(s);
-        st.canvas = (s.canvas.width, s.canvas.height);
-        st.live = s.live_since.is_some();
-        st.engine_up = s.engine == ProcessState::Running;
-        if !st.engine_up {
-            hide(&picture, &last_frame);
-        }
-        frame.set_ratio(s.canvas.width as f32 / s.canvas.height as f32);
-        schema.queue_draw();
-        hud.queue_draw();
-        true
-    });
-    widget
+pub struct PreviewInit {
+    pub link: Rc<CoreLink>,
+    /// Plaza única donde el hilo lector deja el último frame.
+    pub slot: Arc<Mutex<Option<PreviewImage>>>,
+    /// Aviso de que la plaza ha pasado de vacía a llena.
+    pub wake: relm4::Receiver<()>,
 }
 
-fn hide(picture: &gtk::Picture, last_frame: &Cell<Option<Instant>>) {
-    picture.set_visible(false);
-    picture.set_paintable(None::<&gdk::Paintable>);
-    last_frame.set(None);
+#[derive(Debug)]
+pub enum PreviewMsg {
+    Snapshot(Arc<Snapshot>),
+    /// Hay un frame en la plaza.
+    Frame,
+    /// Comprobación periódica de que siguen llegando frames.
+    Check,
+    /// El widget se ha mapeado o desmapeado, o la ventana se ha suspendido o reanudado.
+    Visibility,
+}
+
+pub struct Preview {
+    link: Rc<CoreLink>,
+    slot: Arc<Mutex<Option<PreviewImage>>>,
+    state: Rc<RefCell<State>>,
+    last_frame: Option<Instant>,
+    /// Último valor de `SetPreview` aceptado por el núcleo.
+    sent: Option<bool>,
+    /// Ya se vigila la suspensión de la ventana.
+    watching: bool,
+}
+
+#[derive(Debug)]
+pub struct PreviewWidgets {
+    frame: gtk::AspectFrame,
+    schema: gtk::DrawingArea,
+    picture: gtk::Picture,
+    hud: gtk::DrawingArea,
+}
+
+impl Component for Preview {
+    type CommandOutput = ();
+    type Input = PreviewMsg;
+    type Output = ();
+    type Init = PreviewInit;
+    type Root = gtk::AspectFrame;
+    type Widgets = PreviewWidgets;
+
+    fn init_root() -> Self::Root {
+        let frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
+        frame.set_margin_top(4);
+        frame.set_margin_start(4);
+        frame.set_margin_end(4);
+        frame.set_size_request(-1, 240);
+        frame
+    }
+
+    fn init(
+        init: PreviewInit,
+        root: Self::Root,
+        sender: ComponentSender<Self>,
+    ) -> ComponentParts<Self> {
+        let schema = gtk::DrawingArea::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+        let picture = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Fill)
+            .can_shrink(true)
+            .can_target(false)
+            .visible(false)
+            .build();
+        let hud = gtk::DrawingArea::builder().can_target(false).build();
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&schema));
+        overlay.add_overlay(&picture);
+        overlay.add_overlay(&hud);
+        root.set_child(Some(&overlay));
+
+        let state = Rc::new(RefCell::new(State::default()));
+        schema.set_draw_func({
+            let state = state.clone();
+            move |_, cr, w, h| {
+                let _ = draw_schema(cr, f64::from(w), f64::from(h), &state.borrow());
+            }
+        });
+        hud.set_draw_func({
+            let state = state.clone();
+            move |_, cr, w, h| {
+                let _ = draw_hud(cr, f64::from(w), f64::from(h), &state.borrow());
+            }
+        });
+
+        relm4::spawn_local(
+            init.wake
+                .forward(sender.input_sender().clone(), |()| PreviewMsg::Frame),
+        );
+        glib::timeout_add_local(Duration::from_millis(250), {
+            let input = sender.input_sender().clone();
+            move || {
+                if input.send(PreviewMsg::Check).is_ok() {
+                    glib::ControlFlow::Continue
+                } else {
+                    glib::ControlFlow::Break
+                }
+            }
+        });
+        let input = sender.input_sender().clone();
+        root.connect_map(move |_| {
+            let _ = input.send(PreviewMsg::Visibility);
+        });
+        let input = sender.input_sender().clone();
+        root.connect_unmap(move |_| {
+            let _ = input.send(PreviewMsg::Visibility);
+        });
+        init.link
+            .subscribe(sender.input_sender(), PreviewMsg::Snapshot);
+
+        let model = Preview {
+            link: init.link,
+            slot: init.slot,
+            state,
+            last_frame: None,
+            sent: None,
+            watching: false,
+        };
+        let widgets = PreviewWidgets {
+            frame: root,
+            schema,
+            picture,
+            hud,
+        };
+        ComponentParts { model, widgets }
+    }
+
+    fn update_with_view(
+        &mut self,
+        w: &mut PreviewWidgets,
+        msg: PreviewMsg,
+        sender: ComponentSender<Self>,
+        _: &Self::Root,
+    ) {
+        match msg {
+            PreviewMsg::Snapshot(s) => {
+                let mut st = self.state.borrow_mut();
+                st.program_name = s
+                    .program_scene()
+                    .map(|sc| sc.name.clone())
+                    .unwrap_or_default();
+                st.items = items_for(&s);
+                st.canvas = (s.canvas.width, s.canvas.height);
+                st.live = s.live_since.is_some();
+                st.engine_up = s.engine == ProcessState::Running;
+                let engine_up = st.engine_up;
+                drop(st);
+                if !engine_up {
+                    self.hide(&w.picture);
+                }
+                w.frame
+                    .set_ratio(s.canvas.width as f32 / s.canvas.height as f32);
+                w.schema.queue_draw();
+                w.hud.queue_draw();
+            }
+            PreviewMsg::Frame => {
+                let img = self.slot.lock().unwrap().take();
+                if let Some(img) = img
+                    && self.state.borrow().engine_up
+                {
+                    w.picture.set_paintable(Some(&texture(img)));
+                    w.picture.set_visible(true);
+                    self.last_frame = Some(Instant::now());
+                }
+            }
+            PreviewMsg::Check => {
+                if self.last_frame.is_none_or(|t| t.elapsed() > STALE) {
+                    self.hide(&w.picture);
+                }
+            }
+            PreviewMsg::Visibility => self.track_visibility(&w.frame, &sender),
+        }
+    }
+}
+
+impl Preview {
+    fn hide(&mut self, picture: &gtk::Picture) {
+        if picture.is_visible() {
+            picture.set_visible(false);
+            picture.set_paintable(None::<&gdk::Paintable>);
+        }
+        self.last_frame = None;
+    }
+
+    /// Pide la vista previa mientras el widget está mapeado y la ventana no está suspendida
+    /// (minimizada u oculta por el compositor).
+    fn track_visibility(&mut self, widget: &gtk::AspectFrame, sender: &ComponentSender<Self>) {
+        let window = widget.root().and_downcast::<gtk::Window>();
+        if !self.watching
+            && let Some(win) = &window
+        {
+            self.watching = true;
+            let input = sender.input_sender().clone();
+            win.connect_suspended_notify(move |_| {
+                let _ = input.send(PreviewMsg::Visibility);
+            });
+        }
+        let suspended = window.is_some_and(|win| win.is_suspended());
+        let want = widget.is_mapped() && !suspended;
+        if self.sent != Some(want) && self.link.send(Command::SetPreview(want)) {
+            self.sent = Some(want);
+        }
+    }
 }
 
 /// Textura de un frame BGRx. Los bytes pasan a GTK sin otra copia.
@@ -143,43 +263,6 @@ fn texture(img: PreviewImage) -> gdk::MemoryTexture {
         &bytes,
         img.stride as usize,
     )
-}
-
-/// Pide la vista previa mientras el widget está mapeado y la ventana no está suspendida
-/// (minimizada u oculta por el compositor).
-fn track_visibility(ctx: &Rc<Ctx>, widget: &gtk::Widget) {
-    let sent: Rc<Cell<Option<bool>>> = Rc::default();
-    let update = {
-        let (ctx, sent) = (ctx.clone(), sent.clone());
-        move |w: &gtk::Widget| {
-            let suspended = w
-                .root()
-                .and_downcast::<gtk::Window>()
-                .is_some_and(|win| win.is_suspended());
-            let want = w.is_mapped() && !suspended;
-            if sent.get() != Some(want) && ctx.send(Command::SetPreview(want)) {
-                sent.set(Some(want));
-            }
-        }
-    };
-    let watching = Rc::new(Cell::new(false));
-    widget.connect_map({
-        let update = update.clone();
-        move |w| {
-            if !watching.replace(true)
-                && let Some(win) = w.root().and_downcast::<gtk::Window>()
-            {
-                let (w, update) = (w.downgrade(), update.clone());
-                win.connect_suspended_notify(move |_| {
-                    if let Some(w) = w.upgrade() {
-                        update(&w);
-                    }
-                });
-            }
-            update(w);
-        }
-    });
-    widget.connect_unmap(move |w| update(w));
 }
 
 fn items_for(s: &Snapshot) -> Vec<Item> {

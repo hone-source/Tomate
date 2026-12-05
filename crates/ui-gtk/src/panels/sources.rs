@@ -1,115 +1,187 @@
 //! Fuentes de la escena en programa. Las fuentes son globales: una misma fuente puede estar en
 //! varias escenas (regla 14) y el menú «+» permite añadir una que ya existe.
 
-use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use adw::prelude::*;
-
+use gtk::prelude::*;
+use relm4::factory::FactoryVecDeque;
+use relm4::prelude::*;
 use tomate_core::client::{Activity, Command, Id, Snapshot, Source, SourceKind};
 
-use super::properties;
-use crate::ctx::Ctx;
+use super::properties::{Properties, PropertiesInit};
+use crate::core_link::CoreLink;
 use crate::labels;
-use crate::widgets::{dim_caption, dock, footer, icon_button};
 
-struct Row {
-    id: Id,
-    /// Lo que obliga a reconstruir la fila si cambia.
-    key: String,
-    eye: gtk::ToggleButton,
-    text: gtk::Box,
+#[derive(Debug)]
+pub enum SourcesMsg {
+    Snapshot(Arc<Snapshot>),
+    Selected(Option<usize>),
+    Remove,
+    Move {
+        up: bool,
+    },
+    /// Abre las propiedades de una fuente.
+    Properties(Id),
+    PropertiesClosed,
 }
 
-pub fn build(ctx: &Rc<Ctx>) -> gtk::Box {
-    let list = gtk::ListBox::new();
-    list.add_css_class("navigation-sidebar");
-    let rows: Rc<RefCell<Vec<Row>>> = Rc::default();
-    let scene: Rc<RefCell<Id>> = Rc::default();
-    let selected: Rc<RefCell<Option<Id>>> = Rc::default();
+pub struct Sources {
+    link: Rc<CoreLink>,
+    rows: FactoryVecDeque<SourceRow>,
+    /// Lo que obliga a reconstruir cada fila si cambia.
+    keys: Vec<String>,
+    /// Escena en programa: la que se edita.
+    scene: Id,
+    selected: Option<Id>,
+    properties: Option<Controller<Properties>>,
+}
 
-    let bar = footer();
-    let add = gtk::MenuButton::builder()
-        .icon_name("list-add-symbolic")
-        .tooltip_text("Añadir fuente")
-        .build();
-    add.add_css_class("flat");
-    let remove = icon_button("list-remove-symbolic", "Quitar de la escena");
-    let up = icon_button("go-up-symbolic", "Subir");
-    let down = icon_button("go-down-symbolic", "Bajar");
-    for b in [&remove, &up, &down] {
-        b.set_sensitive(false);
+#[relm4::component(pub)]
+impl Component for Sources {
+    type Init = Rc<CoreLink>;
+    type Input = SourcesMsg;
+    type Output = ();
+    type CommandOutput = ();
+
+    view! {
+        gtk::Box {
+            set_orientation: gtk::Orientation::Vertical,
+            set_size_request: (260, -1),
+            add_css_class: "dock",
+
+            gtk::Label {
+                set_label: "Fuentes de la escena",
+                set_xalign: 0.0,
+                add_css_class: "dock-title",
+            },
+            gtk::ScrolledWindow {
+                set_hscrollbar_policy: gtk::PolicyType::Never,
+                set_vexpand: true,
+
+                #[local_ref]
+                list -> gtk::ListBox {
+                    add_css_class: "dock-list",
+                    connect_row_selected[sender] => move |_, row| {
+                        let _ = sender.input_sender().send(SourcesMsg::Selected(row.map(|r| r.index() as usize)));
+                    },
+                },
+            },
+            gtk::Box {
+                add_css_class: "dock-footer",
+
+                #[name = "add"]
+                gtk::MenuButton {
+                    set_icon_name: "list-add-symbolic",
+                    set_tooltip_text: Some("Añadir fuente"),
+                    add_css_class: "flat",
+                },
+                gtk::Button {
+                    set_icon_name: "list-remove-symbolic",
+                    set_tooltip_text: Some("Quitar de la escena"),
+                    add_css_class: "flat",
+                    #[watch]
+                    set_sensitive: model.selected.is_some(),
+                    connect_clicked => SourcesMsg::Remove,
+                },
+                gtk::Button {
+                    set_icon_name: "go-up-symbolic",
+                    set_tooltip_text: Some("Subir"),
+                    add_css_class: "flat",
+                    #[watch]
+                    set_sensitive: model.selected.is_some(),
+                    connect_clicked => SourcesMsg::Move { up: true },
+                },
+                gtk::Button {
+                    set_icon_name: "go-down-symbolic",
+                    set_tooltip_text: Some("Bajar"),
+                    add_css_class: "flat",
+                    #[watch]
+                    set_sensitive: model.selected.is_some(),
+                    connect_clicked => SourcesMsg::Move { up: false },
+                },
+            },
+        }
     }
-    bar.append(&add);
-    bar.append(&remove);
-    bar.append(&up);
-    bar.append(&down);
 
-    list.connect_row_selected({
-        let (ctx, rows, selected) = (ctx.clone(), rows.clone(), selected.clone());
-        let (remove, up, down) = (remove.clone(), up.clone(), down.clone());
-        move |_, row| {
-            if ctx.is_syncing() {
-                return;
-            }
-            let id = row.and_then(|r| rows.borrow().get(r.index() as usize).map(|x| x.id.clone()));
-            for b in [&remove, &up, &down] {
-                b.set_sensitive(id.is_some());
-            }
-            *selected.borrow_mut() = id;
-        }
-    });
-
-    let popover = gtk::Popover::new();
-    add.set_popover(Some(&popover));
-    add.set_create_popup_func({
-        let (ctx, scene, popover) = (ctx.clone(), scene.clone(), popover.clone());
-        move |_| fill_add_menu(&ctx, &popover, &scene.borrow())
-    });
-
-    let item_cmd = {
-        let (ctx, scene, selected) = (ctx.clone(), scene.clone(), selected.clone());
-        move |make: &dyn Fn(Id, Id) -> Command| {
-            let Some(source) = selected.borrow().clone() else {
-                return;
-            };
-            // El préstamo tiene que acabar antes de enviar: la respuesta republica la
-            // instantánea y el panel vuelve a escribir `scene`.
-            let scene = scene.borrow().clone();
-            ctx.send(make(scene, source));
-        }
-    };
-    remove.connect_clicked({
-        let f = item_cmd.clone();
-        move |_| f(&|scene, source| Command::RemoveItem { scene, source })
-    });
-    up.connect_clicked({
-        let f = item_cmd.clone();
-        move |_| {
-            f(&|scene, source| Command::MoveItem {
-                scene,
-                source,
-                up: true,
-            })
-        }
-    });
-    down.connect_clicked(move |_| {
-        item_cmd(&|scene, source| Command::MoveItem {
-            scene,
-            source,
-            up: false,
-        })
-    });
-
-    let panel = dock("Fuentes de la escena", &list, Some(&bar));
-    panel.set_size_request(290, -1);
-
-    let ctx2 = ctx.clone();
-    ctx.listen(move |s| {
-        let Some(sc) = s.program_scene() else {
-            return true;
+    fn init(
+        link: Rc<CoreLink>,
+        root: Self::Root,
+        sender: ComponentSender<Self>,
+    ) -> ComponentParts<Self> {
+        let rows = FactoryVecDeque::builder()
+            .launch(gtk::ListBox::default())
+            .forward(sender.input_sender(), |out| match out {
+                RowOut::Properties(id) => SourcesMsg::Properties(id),
+            });
+        let model = Sources {
+            link: link.clone(),
+            rows,
+            keys: Vec::new(),
+            scene: Id::new(),
+            selected: None,
+            properties: None,
         };
-        *scene.borrow_mut() = sc.id.clone();
+        let list = model.rows.widget();
+        let widgets = view_output!();
+
+        let popover = gtk::Popover::new();
+        widgets.add.set_popover(Some(&popover));
+        widgets.add.set_create_popup_func({
+            let (link, sender) = (link.clone(), sender.clone());
+            move |_| fill_add_menu(&link, &sender, &popover)
+        });
+        link.subscribe(sender.input_sender(), SourcesMsg::Snapshot);
+        ComponentParts { model, widgets }
+    }
+
+    fn update(&mut self, msg: SourcesMsg, sender: ComponentSender<Self>, root: &Self::Root) {
+        match msg {
+            SourcesMsg::Snapshot(s) => self.sync(&s),
+            SourcesMsg::Selected(i) => {
+                self.selected = i.and_then(|i| self.rows.get(i)).map(|r| r.id.clone());
+            }
+            SourcesMsg::Remove => {
+                if let Some(source) = self.selected.clone() {
+                    self.link.send(Command::RemoveItem {
+                        scene: self.scene.clone(),
+                        source,
+                    });
+                }
+            }
+            SourcesMsg::Move { up } => {
+                if let Some(source) = self.selected.clone() {
+                    self.link.send(Command::MoveItem {
+                        scene: self.scene.clone(),
+                        source,
+                        up,
+                    });
+                }
+            }
+            SourcesMsg::Properties(id) => {
+                let Some(parent) = root.root().and_downcast::<gtk::Window>() else {
+                    return;
+                };
+                let props = Properties::builder()
+                    .launch(PropertiesInit {
+                        link: self.link.clone(),
+                        source: id,
+                        parent,
+                    })
+                    .forward(sender.input_sender(), |_| SourcesMsg::PropertiesClosed);
+                self.properties = Some(props);
+            }
+            SourcesMsg::PropertiesClosed => self.properties = None,
+        }
+    }
+}
+
+impl Sources {
+    fn sync(&mut self, s: &Snapshot) {
+        let Some(sc) = s.program_scene() else {
+            return;
+        };
+        self.scene = sc.id.clone();
         // De arriba abajo en el apilado: el último elemento se muestra primero.
         let items: Vec<_> = sc
             .items
@@ -121,47 +193,45 @@ pub fn build(ctx: &Rc<Ctx>) -> gtk::Box {
             .iter()
             .map(|(_, src)| format!("{}\n{}\n{}", src.id, src.name, subtitle(src)))
             .collect();
-        let same = {
-            let rows = rows.borrow();
-            rows.len() == keys.len() && rows.iter().zip(&keys).all(|(r, k)| &r.key == k)
-        };
-        if !same {
-            list.remove_all();
-            let mut new_rows = Vec::new();
-            for ((_, src), key) in items.iter().zip(keys) {
-                let (widget, row) = build_row(&ctx2, &sc.id, src, key);
-                list.append(&widget);
-                new_rows.push(row);
+        {
+            let mut rows = self.rows.guard();
+            if keys != self.keys {
+                rows.clear();
+                for (_, src) in &items {
+                    rows.push_back(RowInit {
+                        link: self.link.clone(),
+                        scene: sc.id.clone(),
+                        source: (*src).clone(),
+                    });
+                }
+                self.keys = keys;
             }
-            *rows.borrow_mut() = new_rows;
-        }
-        let sel = selected.borrow().clone();
-        let mut found = false;
-        for (i, ((item, _), row)) in items.iter().zip(rows.borrow().iter()).enumerate() {
-            row.eye.set_active(item.visible);
-            row.eye.set_icon_name(if item.visible {
-                "view-reveal-symbolic"
-            } else {
-                "view-conceal-symbolic"
-            });
-            row.text.set_opacity(if item.visible { 1.0 } else { 0.5 });
-            if sel.as_ref() == Some(&row.id) {
-                found = true;
-                if let Some(r) = list.row_at_index(i as i32) {
-                    list.select_row(Some(&r));
+            for (i, (item, _)) in items.iter().enumerate() {
+                if let Some(row) = rows.get_mut(i) {
+                    row.visible = item.visible;
                 }
             }
         }
-        if !found {
-            list.unselect_all();
-            *selected.borrow_mut() = None;
+        // Mantiene la selección si la fuente sigue en la escena.
+        let list = self.rows.widget();
+        match self
+            .selected
+            .as_ref()
+            .and_then(|id| self.rows.iter().position(|r| &r.id == id))
+        {
+            Some(i) => {
+                if let Some(row) = list.row_at_index(i as i32)
+                    && !row.is_selected()
+                {
+                    list.select_row(Some(&row));
+                }
+            }
+            None => {
+                self.selected = None;
+                list.unselect_all();
+            }
         }
-        for b in [&remove, &up, &down] {
-            b.set_sensitive(found);
-        }
-        true
-    });
-    panel
+    }
 }
 
 fn subtitle(src: &Source) -> String {
@@ -178,57 +248,128 @@ fn subtitle(src: &Source) -> String {
     parts.join(" · ")
 }
 
-fn build_row(ctx: &Rc<Ctx>, scene: &str, src: &Source, key: String) -> (gtk::Box, Row) {
-    let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    row_box.append(&gtk::Image::from_icon_name(labels::source_icon(&src.kind)));
-    let text = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    text.set_hexpand(true);
-    let name = gtk::Label::builder()
-        .label(&src.name)
-        .xalign(0.0)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .build();
-    text.append(&name);
-    text.append(&dim_caption(&subtitle(src)));
-    row_box.append(&text);
+pub struct RowInit {
+    link: Rc<CoreLink>,
+    scene: Id,
+    source: Source,
+}
 
-    let eye = gtk::ToggleButton::builder()
-        .tooltip_text("Visible")
-        .valign(gtk::Align::Center)
-        .build();
-    eye.add_css_class("flat");
-    eye.connect_toggled({
-        let (ctx, scene, source) = (ctx.clone(), scene.to_string(), src.id.clone());
-        move |b| {
-            ctx.send(Command::SetItemVisible {
-                scene: scene.clone(),
-                source: source.clone(),
-                visible: b.is_active(),
-            });
+#[derive(Debug)]
+pub enum RowMsg {
+    SetVisible(bool),
+}
+
+#[derive(Debug)]
+pub enum RowOut {
+    Properties(Id),
+}
+
+pub struct SourceRow {
+    link: Rc<CoreLink>,
+    scene: Id,
+    id: Id,
+    name: String,
+    icon: &'static str,
+    subtitle: String,
+    visible: bool,
+}
+
+#[relm4::factory(pub)]
+impl FactoryComponent for SourceRow {
+    type Init = RowInit;
+    type Input = RowMsg;
+    type Output = RowOut;
+    type CommandOutput = ();
+    type ParentWidget = gtk::ListBox;
+
+    view! {
+        gtk::Box {
+            set_spacing: 6,
+
+            gtk::Image {
+                set_icon_name: Some(self.icon),
+            },
+            gtk::Box {
+                set_orientation: gtk::Orientation::Vertical,
+                set_hexpand: true,
+                #[watch]
+                set_opacity: if self.visible { 1.0 } else { 0.5 },
+
+                gtk::Label {
+                    set_label: &self.name,
+                    set_xalign: 0.0,
+                    set_ellipsize: gtk::pango::EllipsizeMode::End,
+                },
+                gtk::Label {
+                    set_label: &self.subtitle,
+                    set_xalign: 0.0,
+                    set_ellipsize: gtk::pango::EllipsizeMode::End,
+                    add_css_class: "caption",
+                    add_css_class: "dim-label",
+                },
+            },
+            gtk::ToggleButton {
+                set_tooltip_text: Some("Visible"),
+                set_valign: gtk::Align::Center,
+                add_css_class: "flat",
+                #[watch]
+                #[block_signal(toggled)]
+                set_active: self.visible,
+                #[watch]
+                set_icon_name: if self.visible {
+                    "view-reveal-symbolic"
+                } else {
+                    "view-conceal-symbolic"
+                },
+                connect_toggled[sender] => move |b| {
+                    let _ = sender.input_sender().send(RowMsg::SetVisible(b.is_active()));
+                } @toggled,
+            },
+            gtk::Button {
+                set_icon_name: "emblem-system-symbolic",
+                set_tooltip_text: Some("Propiedades"),
+                set_valign: gtk::Align::Center,
+                add_css_class: "flat",
+                connect_clicked[sender, id = self.id.clone()] => move |_| {
+                    let _ = sender.output(RowOut::Properties(id.clone()));
+                },
+            },
         }
-    });
-    row_box.append(&eye);
+    }
 
-    let props = icon_button("emblem-system-symbolic", "Propiedades");
-    props.connect_clicked({
-        let (ctx, id) = (ctx.clone(), src.id.clone());
-        move |b| properties::present(&ctx, &id, b)
-    });
-    row_box.append(&props);
+    fn init_model(init: RowInit, _: &DynamicIndex, _: FactorySender<Self>) -> Self {
+        let src = init.source;
+        SourceRow {
+            link: init.link,
+            scene: init.scene,
+            icon: labels::source_icon(&src.kind),
+            subtitle: subtitle(&src),
+            id: src.id,
+            name: src.name,
+            visible: true,
+        }
+    }
 
-    let row = Row {
-        id: src.id.clone(),
-        key,
-        eye,
-        text,
-    };
-    (row_box, row)
+    fn update(&mut self, msg: RowMsg, _: FactorySender<Self>) {
+        match msg {
+            RowMsg::SetVisible(visible) if visible != self.visible => {
+                self.visible = visible;
+                self.link.send(Command::SetItemVisible {
+                    scene: self.scene.clone(),
+                    source: self.id.clone(),
+                    visible,
+                });
+            }
+            RowMsg::SetVisible(_) => {}
+        }
+    }
 }
 
 /// Rellena el menú «+»: tipos de fuente nueva y fuentes existentes que no están en la escena.
-fn fill_add_menu(ctx: &Rc<Ctx>, popover: &gtk::Popover, scene: &str) {
-    let snap = ctx.snapshot();
-    let menu = gtk::Box::new(gtk::Orientation::Vertical, 2);
+fn fill_add_menu(link: &Rc<CoreLink>, sender: &ComponentSender<Sources>, popover: &gtk::Popover) {
+    let snap = link.snapshot();
+    let scene = snap.program.clone();
+    let menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
     menu.append(&heading("Fuente nueva"));
     let kinds = [
         SourceKind::Screen,
@@ -241,12 +382,13 @@ fn fill_add_menu(ctx: &Rc<Ctx>, popover: &gtk::Popover, scene: &str) {
     ];
     for kind in kinds {
         let button = menu_button(labels::source_icon(&kind), labels::source_kind(&kind));
-        let (ctx, popover, scene) = (ctx.clone(), popover.clone(), scene.to_string());
+        let (link, sender, popover, scene) =
+            (link.clone(), sender.clone(), popover.clone(), scene.clone());
         button.connect_clicked(move |_| {
             popover.popdown();
             let is_browser = matches!(kind, SourceKind::Browser { .. });
-            let before = ctx.snapshot().sources.len();
-            if !ctx.send(Command::AddSource {
+            let before = link.snapshot().sources.len();
+            if !link.send(Command::AddSource {
                 scene: scene.clone(),
                 kind: kind.clone(),
             }) {
@@ -254,33 +396,35 @@ fn fill_add_menu(ctx: &Rc<Ctx>, popover: &gtk::Popover, scene: &str) {
             }
             // La pantalla aparece cuando se elige en el portal; la URL de una fuente web se pide
             // justo después de crearla.
-            let snap = ctx.snapshot();
+            let snap = link.snapshot();
             if is_browser
                 && snap.sources.len() > before
-                && let (Some(new), Some(parent)) = (snap.sources.last(), popover.parent())
+                && let Some(new) = snap.sources.last()
             {
-                properties::present(&ctx, &new.id, &parent);
+                let _ = sender
+                    .input_sender()
+                    .send(SourcesMsg::Properties(new.id.clone()));
             }
         });
         menu.append(&button);
     }
     let app_audio = menu_button("audio-speakers-symbolic", "Audio de aplicación");
     app_audio.connect_clicked({
-        let (ctx, popover, scene) = (ctx.clone(), popover.clone(), scene.to_string());
-        move |_| fill_app_menu(&ctx, &popover, &scene)
+        let (link, sender, popover) = (link.clone(), sender.clone(), popover.clone());
+        move |_| fill_app_menu(&link, &sender, &popover)
     });
     menu.append(&app_audio);
 
-    let existing = existing_elsewhere(&snap, scene);
+    let existing = existing_elsewhere(&snap, &scene);
     if !existing.is_empty() {
         menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         menu.append(&heading("Fuente existente"));
         for (id, icon, name) in existing {
             let button = menu_button(icon, &name);
-            let (ctx, popover, scene) = (ctx.clone(), popover.clone(), scene.to_string());
+            let (link, popover, scene) = (link.clone(), popover.clone(), scene.clone());
             button.connect_clicked(move |_| {
                 popover.popdown();
-                ctx.send(Command::AddExisting {
+                link.send(Command::AddExisting {
                     scene: scene.clone(),
                     source: id.clone(),
                 });
@@ -292,13 +436,14 @@ fn fill_add_menu(ctx: &Rc<Ctx>, popover: &gtk::Popover, scene: &str) {
 }
 
 /// Segundo paso del menú «+»: las aplicaciones que reproducen audio ahora, según el motor.
-fn fill_app_menu(ctx: &Rc<Ctx>, popover: &gtk::Popover, scene: &str) {
-    let snap = ctx.snapshot();
-    let menu = gtk::Box::new(gtk::Orientation::Vertical, 2);
+fn fill_app_menu(link: &Rc<CoreLink>, sender: &ComponentSender<Sources>, popover: &gtk::Popover) {
+    let snap = link.snapshot();
+    let scene = snap.program.clone();
+    let menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let back = menu_button("go-previous-symbolic", "Volver");
     back.connect_clicked({
-        let (ctx, popover, scene) = (ctx.clone(), popover.clone(), scene.to_string());
-        move |_| fill_add_menu(&ctx, &popover, &scene)
+        let (link, sender, popover) = (link.clone(), sender.clone(), popover.clone());
+        move |_| fill_add_menu(&link, &sender, &popover)
     });
     menu.append(&back);
     menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -312,10 +457,10 @@ fn fill_app_menu(ctx: &Rc<Ctx>, popover: &gtk::Popover, scene: &str) {
             .wrap(true)
             .max_width_chars(32)
             .xalign(0.0)
-            .margin_start(8)
-            .margin_end(8)
-            .margin_top(4)
-            .margin_bottom(4)
+            .margin_start(6)
+            .margin_end(6)
+            .margin_top(2)
+            .margin_bottom(2)
             .build();
         text.add_css_class("dim-label");
         menu.append(&text);
@@ -325,11 +470,11 @@ fn fill_app_menu(ctx: &Rc<Ctx>, popover: &gtk::Popover, scene: &str) {
         if let Some(binary) = &app.binary {
             button.set_tooltip_text(Some(binary));
         }
-        let (ctx, popover, scene, app) =
-            (ctx.clone(), popover.clone(), scene.to_string(), app.clone());
+        let (link, popover, scene, app) =
+            (link.clone(), popover.clone(), scene.clone(), app.clone());
         button.connect_clicked(move |_| {
             popover.popdown();
-            ctx.send(Command::AddSource {
+            link.send(Command::AddSource {
                 scene: scene.clone(),
                 kind: SourceKind::AppAudio(app.clone()),
             });
@@ -363,8 +508,8 @@ fn heading(text: &str) -> gtk::Label {
     let l = gtk::Label::builder()
         .label(text)
         .xalign(0.0)
-        .margin_start(8)
-        .margin_top(4)
+        .margin_start(6)
+        .margin_top(2)
         .build();
     l.add_css_class("caption-heading");
     l.add_css_class("dim-label");
@@ -372,7 +517,7 @@ fn heading(text: &str) -> gtk::Label {
 }
 
 fn menu_button(icon: &str, label: &str) -> gtk::Button {
-    let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     content.append(&gtk::Image::from_icon_name(icon));
     content.append(&gtk::Label::new(Some(label)));
     let b = gtk::Button::builder().child(&content).build();

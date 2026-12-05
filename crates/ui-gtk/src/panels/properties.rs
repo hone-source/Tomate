@@ -1,192 +1,263 @@
 //! Propiedades de una fuente: nombre, modo de actividad y lo propio de cada tipo. Los cambios se
-//! aplican al pulsar «Aplicar».
+//! aplican al pulsar «Aplicar». Ventana modal con una cuadrícula de etiquetas y controles.
 
 use std::rc::Rc;
 
-use adw::prelude::*;
-use tomate_core::client::{Activity, Command, SourceKind};
+use gtk::glib;
+use gtk::prelude::*;
+use relm4::prelude::*;
+use tomate_core::client::{Activity, Command, Id, SourceKind};
 
-use crate::ctx::Ctx;
+use crate::core_link::CoreLink;
 use crate::labels;
+use crate::widgets::{field, form, note};
 
-pub fn present(ctx: &Rc<Ctx>, id: &str, parent: &impl IsA<gtk::Widget>) {
-    let snap = ctx.snapshot();
-    let Some(src) = snap.source(id).cloned() else {
-        return;
-    };
+pub struct PropertiesInit {
+    pub link: Rc<CoreLink>,
+    pub source: Id,
+    pub parent: gtk::Window,
+}
 
-    let page = adw::PreferencesPage::new();
-    let general = adw::PreferencesGroup::builder()
-        .description(format!(
+#[derive(Debug)]
+pub enum PropertiesMsg {
+    Apply,
+    Cancel,
+}
+
+#[derive(Debug)]
+pub enum PropertiesOut {
+    Closed,
+}
+
+pub struct Properties {
+    link: Rc<CoreLink>,
+    id: Id,
+    name: gtk::Entry,
+    activity: gtk::DropDown,
+    /// Lee de los controles la parte propia del tipo de fuente.
+    read_kind: Box<dyn Fn() -> SourceKind>,
+}
+
+impl Component for Properties {
+    type CommandOutput = ();
+    type Input = PropertiesMsg;
+    type Output = PropertiesOut;
+    type Init = PropertiesInit;
+    type Root = gtk::Window;
+    type Widgets = ();
+
+    fn init_root() -> Self::Root {
+        gtk::Window::builder()
+            .modal(true)
+            .default_width(460)
+            .resizable(false)
+            .build()
+    }
+
+    fn init(
+        init: PropertiesInit,
+        root: Self::Root,
+        sender: ComponentSender<Self>,
+    ) -> ComponentParts<Self> {
+        let PropertiesInit {
+            link,
+            source,
+            parent,
+        } = init;
+        root.set_transient_for(Some(&parent));
+        root.connect_close_request({
+            let sender = sender.clone();
+            move |_| {
+                let _ = sender.output(PropertiesOut::Closed);
+                glib::Propagation::Proceed
+            }
+        });
+        let snap = link.snapshot();
+        let Some(src) = snap.source(&source).cloned() else {
+            // La fuente ya no existe: no hay nada que mostrar.
+            let _ = sender.output(PropertiesOut::Closed);
+            let model = Properties {
+                link,
+                id: source,
+                name: gtk::Entry::new(),
+                activity: gtk::DropDown::from_strings(&[]),
+                read_kind: Box::new(|| SourceKind::Microphone),
+            };
+            return ComponentParts { model, widgets: () };
+        };
+        root.set_title(Some(&format!("Propiedades de «{}»", src.name)));
+
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        content.add_css_class("dialog-content");
+        content.append(&note(&format!(
             "{} · las fuentes son globales: los cambios afectan a todas las escenas que la usan",
             labels::source_kind(&src.kind)
-        ))
-        .build();
-    let name = adw::EntryRow::builder()
-        .title("Nombre")
-        .text(&src.name)
-        .build();
-    let labels: Vec<&str> = Activity::ALL.iter().map(|a| labels::activity(*a)).collect();
-    let activity = adw::ComboRow::builder()
-        .title("Actividad")
-        .subtitle("«En espera» por ahora equivale a «Siempre activa»")
-        .model(&gtk::StringList::new(&labels))
-        .selected(
+        )));
+        let general = form();
+        let name = gtk::Entry::builder().text(&src.name).hexpand(true).build();
+        field(&general, 0, "Nombre", &name);
+        let activity_labels: Vec<&str> =
+            Activity::ALL.iter().map(|a| labels::activity(*a)).collect();
+        let activity = gtk::DropDown::from_strings(&activity_labels);
+        activity.set_selected(
             Activity::ALL
                 .iter()
                 .position(|a| *a == src.activity)
                 .unwrap_or(0) as u32,
-        )
-        .build();
-    general.add(&name);
-    general.add(&activity);
-    if let Some(status) = &src.status {
-        general.add(
-            &adw::ActionRow::builder()
-                .title("Estado")
-                .subtitle(status)
-                .use_markup(false)
-                .build(),
         );
-    }
-    page.add(&general);
+        activity.set_tooltip_text(Some("«En espera» por ahora equivale a «Siempre activa»"));
+        field(&general, 1, "Actividad", &activity);
+        if let Some(status) = &src.status {
+            let label = gtk::Label::builder()
+                .label(status)
+                .xalign(0.0)
+                .wrap(true)
+                .build();
+            field(&general, 2, "Estado", &label);
+        }
+        content.append(&general);
 
-    let specific = adw::PreferencesGroup::new();
-    let read_kind: Box<dyn Fn() -> SourceKind> = match &src.kind {
-        SourceKind::Screen => {
-            specific.set_description(Some(
-                "Siempre activa: así el portal no vuelve a pedir permiso",
-            ));
-            let row = adw::ActionRow::builder()
-                .title("Pantalla")
-                .subtitle("Elegida en el diálogo del portal de captura")
-                .build();
-            let choose = gtk::Button::builder()
-                .label("Elegir otra…")
-                .valign(gtk::Align::Center)
-                .build();
-            choose.connect_clicked({
-                let (ctx, id) = (ctx.clone(), src.id.clone());
-                move |_| {
-                    ctx.send(Command::ChooseScreen(id.clone()));
-                }
-            });
-            row.add_suffix(&choose);
-            specific.add(&row);
-            Box::new(|| SourceKind::Screen)
-        }
-        SourceKind::Microphone => {
-            specific.add(
-                &adw::ActionRow::builder()
-                    .title("Dispositivo")
-                    .subtitle("Entrada predeterminada de PipeWire")
-                    .build(),
-            );
-            Box::new(|| SourceKind::Microphone)
-        }
-        SourceKind::AppAudio(current) => {
-            specific.set_title("Audio de aplicación");
-            specific.set_description(Some(
-                "Captura todos los streams de la aplicación mientras suena, sin cambiar lo que \
-                 oyes. Para elegir otra, ponla a sonar",
-            ));
-            // La aplicación actual y las que suenan ahora, sin repetir.
-            let mut apps = vec![current.clone()];
-            for a in &snap.audio_apps {
-                if !apps.contains(a) {
-                    apps.push(a.clone());
-                }
+        let specific = form();
+        let mut description = None;
+        let read_kind: Box<dyn Fn() -> SourceKind> = match &src.kind {
+            SourceKind::Screen => {
+                description = Some("Siempre activa: así el portal no vuelve a pedir permiso");
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                row.append(
+                    &gtk::Label::builder()
+                        .label("Elegida en el diálogo del portal de captura")
+                        .xalign(0.0)
+                        .hexpand(true)
+                        .build(),
+                );
+                let choose = gtk::Button::with_label("Elegir otra…");
+                choose.connect_clicked({
+                    let (link, id) = (link.clone(), src.id.clone());
+                    move |_| {
+                        link.send(Command::ChooseScreen(id.clone()));
+                    }
+                });
+                row.append(&choose);
+                field(&specific, 0, "Pantalla", &row);
+                Box::new(|| SourceKind::Screen)
             }
-            let labels: Vec<String> = apps
-                .iter()
-                .map(|a| match &a.binary {
-                    Some(b) if !b.eq_ignore_ascii_case(&a.name) => format!("{} ({b})", a.name),
-                    _ => a.name.clone(),
+            SourceKind::Microphone => {
+                let label = gtk::Label::builder()
+                    .label("Entrada predeterminada de PipeWire")
+                    .xalign(0.0)
+                    .build();
+                field(&specific, 0, "Dispositivo", &label);
+                Box::new(|| SourceKind::Microphone)
+            }
+            SourceKind::AppAudio(current) => {
+                description = Some(
+                    "Captura todos los streams de la aplicación mientras suena, sin cambiar lo que \
+                     oyes. Para elegir otra, ponla a sonar",
+                );
+                // La aplicación actual y las que suenan ahora, sin repetir.
+                let mut apps = vec![current.clone()];
+                for a in &snap.audio_apps {
+                    if !apps.contains(a) {
+                        apps.push(a.clone());
+                    }
+                }
+                let names: Vec<String> = apps
+                    .iter()
+                    .map(|a| match &a.binary {
+                        Some(b) if !b.eq_ignore_ascii_case(&a.name) => format!("{} ({b})", a.name),
+                        _ => a.name.clone(),
+                    })
+                    .collect();
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                let app = gtk::DropDown::from_strings(&names);
+                field(&specific, 0, "Aplicación", &app);
+                Box::new(move || SourceKind::AppAudio(apps[app.selected() as usize].clone()))
+            }
+            SourceKind::Browser { url, width, height } => {
+                description = Some(
+                    "Fuera de pantalla sigue activa a frecuencia reducida para no perder alertas",
+                );
+                let url_entry = gtk::Entry::builder().text(url).hexpand(true).build();
+                let spin = |max: f64, value: u32| {
+                    let s = gtk::SpinButton::with_range(16.0, max, 10.0);
+                    s.set_value(f64::from(value));
+                    s.set_halign(gtk::Align::Start);
+                    s
+                };
+                let w = spin(3840.0, *width);
+                let h = spin(2160.0, *height);
+                let reload = gtk::Button::builder()
+                    .label("Recargar la página")
+                    .halign(gtk::Align::Start)
+                    .build();
+                reload.connect_clicked({
+                    let (link, id) = (link.clone(), src.id.clone());
+                    move |_| {
+                        link.send(Command::ReloadBrowser(id.clone()));
+                    }
+                });
+                field(&specific, 0, "URL", &url_entry);
+                field(&specific, 1, "Ancho", &w);
+                field(&specific, 2, "Alto", &h);
+                field(&specific, 3, "", &reload);
+                Box::new(move || SourceKind::Browser {
+                    url: url_entry.text().to_string(),
+                    width: w.value() as u32,
+                    height: h.value() as u32,
                 })
-                .collect();
-            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-            let row = adw::ComboRow::builder()
-                .title("Aplicación")
-                .model(&gtk::StringList::new(&labels))
-                .selected(0)
-                .build();
-            specific.add(&row);
-            Box::new(move || SourceKind::AppAudio(apps[row.selected() as usize].clone()))
-        }
-        SourceKind::Browser { url, width, height } => {
-            specific.set_title("Navegador");
-            specific.set_description(Some(
-                "Fuera de pantalla sigue activa a frecuencia reducida para no perder alertas",
-            ));
-            let url_row = adw::EntryRow::builder().title("URL").text(url).build();
-            let spin = |title: &str, min: f64, max: f64, value: u32| {
-                let row = adw::SpinRow::with_range(min, max, 10.0);
-                row.set_title(title);
-                row.set_value(f64::from(value));
-                row
-            };
-            let w = spin("Ancho", 16.0, 3840.0, *width);
-            let h = spin("Alto", 16.0, 2160.0, *height);
-            let reload = adw::ButtonRow::builder()
-                .title("Recargar la página")
-                .start_icon_name("view-refresh-symbolic")
-                .build();
-            reload.connect_activated({
-                let (ctx, id) = (ctx.clone(), src.id.clone());
-                move |_| {
-                    ctx.send(Command::ReloadBrowser(id.clone()));
-                }
-            });
-            specific.add(&url_row);
-            specific.add(&w);
-            specific.add(&h);
-            specific.add(&reload);
-            Box::new(move || SourceKind::Browser {
-                url: url_row.text().to_string(),
-                width: w.value() as u32,
-                height: h.value() as u32,
-            })
-        }
-    };
-    page.add(&specific);
-
-    let dialog = adw::Dialog::builder()
-        .title(format!("Propiedades de «{}»", src.name))
-        .content_width(480)
-        .build();
-    let header = adw::HeaderBar::builder()
-        .show_start_title_buttons(false)
-        .show_end_title_buttons(false)
-        .build();
-    let cancel = gtk::Button::with_label("Cancelar");
-    let apply = gtk::Button::with_label("Aplicar");
-    apply.add_css_class("suggested-action");
-    header.pack_start(&cancel);
-    header.pack_end(&apply);
-    cancel.connect_clicked({
-        let dialog = dialog.clone();
-        move |_| {
-            dialog.close();
-        }
-    });
-    apply.connect_clicked({
-        let (ctx, dialog, id) = (ctx.clone(), dialog.clone(), src.id.clone());
-        move |_| {
-            let ok = ctx.send(Command::UpdateSource {
-                id: id.clone(),
-                name: name.text().to_string(),
-                activity: Activity::ALL[activity.selected() as usize],
-                kind: read_kind(),
-            });
-            if ok {
-                dialog.close();
             }
+        };
+        content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        if let Some(text) = description {
+            content.append(&note(text));
         }
-    });
+        content.append(&specific);
 
-    let view = adw::ToolbarView::new();
-    view.add_top_bar(&header);
-    view.set_content(Some(&page));
-    dialog.set_child(Some(&view));
-    dialog.present(Some(parent));
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        buttons.set_halign(gtk::Align::End);
+        buttons.set_margin_top(6);
+        let cancel = gtk::Button::with_label("Cancelar");
+        let apply = gtk::Button::with_label("Aplicar");
+        apply.add_css_class("suggested-action");
+        cancel.connect_clicked({
+            let sender = sender.clone();
+            move |_| sender.input(PropertiesMsg::Cancel)
+        });
+        apply.connect_clicked({
+            let sender = sender.clone();
+            move |_| sender.input(PropertiesMsg::Apply)
+        });
+        buttons.append(&cancel);
+        buttons.append(&apply);
+        content.append(&buttons);
+        root.set_child(Some(&content));
+        root.set_default_widget(Some(&apply));
+        root.present();
+
+        let model = Properties {
+            link,
+            id: src.id,
+            name,
+            activity,
+            read_kind,
+        };
+        ComponentParts { model, widgets: () }
+    }
+
+    fn update(&mut self, msg: PropertiesMsg, _: ComponentSender<Self>, root: &Self::Root) {
+        match msg {
+            PropertiesMsg::Apply => {
+                let ok = self.link.send(Command::UpdateSource {
+                    id: self.id.clone(),
+                    name: self.name.text().to_string(),
+                    activity: Activity::ALL[self.activity.selected() as usize],
+                    kind: (self.read_kind)(),
+                });
+                if ok {
+                    root.close();
+                }
+            }
+            PropertiesMsg::Cancel => root.close(),
+        }
+    }
 }

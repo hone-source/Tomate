@@ -1,104 +1,214 @@
 //! Destinos (multistreaming): estado de cada salida e interruptor propio. Cada destino es una
 //! salida independiente (regla 12) y los de perfil idéntico comparten codificación (regla 13).
 
-use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use adw::prelude::*;
+use gtk::prelude::*;
+use relm4::factory::FactoryVecDeque;
+use relm4::prelude::*;
 use tomate_core::client::{Command, DestState, Destination, Id, Snapshot};
 
-use crate::ctx::Ctx;
+use crate::core_link::CoreLink;
 use crate::labels;
-use crate::settings;
-use crate::widgets::{dock, footer, pill, set_class};
 
-const STATE_CLASSES: [&str; 5] = ["stopped", "connecting", "live", "reconnecting", "failed"];
-
-struct Row {
-    id: Id,
-    row: adw::ActionRow,
-    state: gtk::Label,
-    switch: gtk::Switch,
+#[derive(Debug)]
+pub enum DestinationsMsg {
+    Snapshot(Arc<Snapshot>),
 }
 
-pub fn build(ctx: &Rc<Ctx>) -> gtk::Box {
-    let list = gtk::ListBox::new();
-    list.set_selection_mode(gtk::SelectionMode::None);
-    list.set_show_separators(true);
-    let rows: Rc<RefCell<Vec<Row>>> = Rc::default();
+#[derive(Debug)]
+pub enum DestinationsOut {
+    /// Abrir los ajustes en la página de destinos.
+    Manage,
+}
 
-    let bar = footer();
-    let manage = gtk::Button::builder()
-        .label("Gestionar destinos…")
-        .tooltip_text("URL, perfil y stream key de cada destino")
-        .build();
-    manage.add_css_class("flat");
-    manage.connect_clicked({
-        let ctx = ctx.clone();
-        move |b| settings::present(&ctx, b, Some("destinos"))
-    });
-    bar.append(&manage);
+pub struct Destinations {
+    link: Rc<CoreLink>,
+    rows: FactoryVecDeque<DestRow>,
+    ids: Vec<Id>,
+}
 
-    let panel = dock("Destinos", &list, Some(&bar));
-    panel.set_hexpand(true);
-    panel.set_size_request(400, -1);
+#[relm4::component(pub)]
+impl SimpleComponent for Destinations {
+    type Init = Rc<CoreLink>;
+    type Input = DestinationsMsg;
+    type Output = DestinationsOut;
 
-    let ctx2 = ctx.clone();
-    ctx.listen(move |s| {
-        let same = {
-            let rows = rows.borrow();
-            rows.len() == s.destinations.len()
-                && rows.iter().zip(&s.destinations).all(|(r, d)| r.id == d.id)
+    view! {
+        gtk::Box {
+            set_orientation: gtk::Orientation::Vertical,
+            set_size_request: (380, -1),
+            set_hexpand: true,
+            add_css_class: "dock",
+
+            gtk::Label {
+                set_label: "Destinos",
+                set_xalign: 0.0,
+                add_css_class: "dock-title",
+            },
+            gtk::ScrolledWindow {
+                set_hscrollbar_policy: gtk::PolicyType::Never,
+                set_vexpand: true,
+
+                #[local_ref]
+                list -> gtk::ListBox {
+                    add_css_class: "dock-list",
+                    set_selection_mode: gtk::SelectionMode::None,
+                    set_show_separators: true,
+                },
+            },
+            gtk::Box {
+                add_css_class: "dock-footer",
+
+                gtk::Button {
+                    set_label: "Gestionar destinos…",
+                    set_tooltip_text: Some("URL, perfil y stream key de cada destino"),
+                    add_css_class: "flat",
+                    connect_clicked[sender] => move |_| {
+                        let _ = sender.output(DestinationsOut::Manage);
+                    },
+                },
+            },
+        }
+    }
+
+    fn init(
+        link: Rc<CoreLink>,
+        root: Self::Root,
+        sender: ComponentSender<Self>,
+    ) -> ComponentParts<Self> {
+        let rows = FactoryVecDeque::builder()
+            .launch(gtk::ListBox::default())
+            .detach();
+        link.subscribe(sender.input_sender(), DestinationsMsg::Snapshot);
+        let model = Destinations {
+            link,
+            rows,
+            ids: Vec::new(),
         };
-        if !same {
-            list.remove_all();
-            let mut new = Vec::new();
-            for d in &s.destinations {
-                let row = build_row(&ctx2, d);
-                list.append(&row.row);
-                new.push(row);
+        let list = model.rows.widget();
+        let widgets = view_output!();
+        ComponentParts { model, widgets }
+    }
+
+    fn update(&mut self, msg: DestinationsMsg, _: ComponentSender<Self>) {
+        let DestinationsMsg::Snapshot(s) = msg;
+        let ids: Vec<Id> = s.destinations.iter().map(|d| d.id.clone()).collect();
+        let mut rows = self.rows.guard();
+        if ids != self.ids {
+            rows.clear();
+            for id in &ids {
+                rows.push_back((self.link.clone(), id.clone()));
             }
-            *rows.borrow_mut() = new;
+            self.ids = ids;
         }
-        for (r, d) in rows.borrow().iter().zip(&s.destinations) {
-            r.row.set_title(&d.name);
-            r.row.set_subtitle(&subtitle(s, d));
-            r.state.set_label(labels::dest_state(&d.state));
-            set_class(&r.state, &STATE_CLASSES, labels::dest_state_css(&d.state));
-            r.switch.set_active(d.enabled);
+        for (i, d) in s.destinations.iter().enumerate() {
+            if let Some(row) = rows.get_mut(i) {
+                row.name = d.name.clone();
+                row.subtitle = subtitle(&s, d);
+                row.state = d.state.clone();
+                row.enabled = d.enabled;
+            }
         }
-        true
-    });
-    panel
+    }
 }
 
-fn build_row(ctx: &Rc<Ctx>, d: &Destination) -> Row {
-    let row = adw::ActionRow::builder()
-        .use_markup(false)
-        .subtitle_lines(0)
-        .build();
-    row.add_prefix(&gtk::Image::from_icon_name("network-transmit-symbolic"));
-    let state = pill("");
-    row.add_suffix(&state);
-    let switch = gtk::Switch::builder()
-        .valign(gtk::Align::Center)
-        .tooltip_text("Transmitir a este destino")
-        .build();
-    switch.connect_active_notify({
-        let (ctx, id) = (ctx.clone(), d.id.clone());
-        move |sw| {
-            ctx.send(Command::SetDestinationEnabled {
-                id: id.clone(),
-                enabled: sw.is_active(),
+#[derive(Debug)]
+pub enum RowMsg {
+    SetEnabled(bool),
+}
+
+pub struct DestRow {
+    link: Rc<CoreLink>,
+    id: Id,
+    name: String,
+    subtitle: String,
+    state: DestState,
+    enabled: bool,
+}
+
+#[relm4::factory(pub)]
+impl FactoryComponent for DestRow {
+    type Init = (Rc<CoreLink>, Id);
+    type Input = RowMsg;
+    type Output = ();
+    type CommandOutput = ();
+    type ParentWidget = gtk::ListBox;
+
+    view! {
+        gtk::Box {
+            set_spacing: 8,
+            add_css_class: "dest-row",
+
+            gtk::Image {
+                set_icon_name: Some("network-transmit-symbolic"),
+                set_valign: gtk::Align::Start,
+            },
+            gtk::Box {
+                set_orientation: gtk::Orientation::Vertical,
+                set_hexpand: true,
+
+                gtk::Label {
+                    set_xalign: 0.0,
+                    set_ellipsize: gtk::pango::EllipsizeMode::End,
+                    #[watch]
+                    set_label: &self.name,
+                },
+                gtk::Label {
+                    set_xalign: 0.0,
+                    set_wrap: true,
+                    set_wrap_mode: gtk::pango::WrapMode::WordChar,
+                    add_css_class: "caption",
+                    add_css_class: "dim-label",
+                    #[watch]
+                    set_label: &self.subtitle,
+                },
+            },
+            gtk::Label {
+                set_valign: gtk::Align::Center,
+                #[watch]
+                set_label: labels::dest_state(&self.state),
+                #[watch]
+                set_css_classes: &["pill", labels::dest_state_css(&self.state)],
+            },
+            gtk::Switch {
+                set_valign: gtk::Align::Center,
+                set_tooltip_text: Some("Transmitir a este destino"),
+                #[watch]
+                #[block_signal(switched)]
+                set_active: self.enabled,
+                connect_active_notify[sender] => move |sw| {
+                    let _ = sender.input_sender().send(RowMsg::SetEnabled(sw.is_active()));
+                } @switched,
+            },
+        }
+    }
+
+    fn init_model(
+        (link, id): (Rc<CoreLink>, Id),
+        _: &DynamicIndex,
+        _: FactorySender<Self>,
+    ) -> Self {
+        DestRow {
+            link,
+            id,
+            name: String::new(),
+            subtitle: String::new(),
+            state: DestState::Stopped,
+            enabled: false,
+        }
+    }
+
+    fn update(&mut self, msg: RowMsg, _: FactorySender<Self>) {
+        let RowMsg::SetEnabled(enabled) = msg;
+        if enabled != self.enabled {
+            self.enabled = enabled;
+            self.link.send(Command::SetDestinationEnabled {
+                id: self.id.clone(),
+                enabled,
             });
         }
-    });
-    row.add_suffix(&switch);
-    Row {
-        id: d.id.clone(),
-        row,
-        state,
-        switch,
     }
 }
 
