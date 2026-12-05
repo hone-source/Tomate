@@ -11,6 +11,8 @@ use tomate_protocol::engine::{
     SceneSpec, SourceSpec,
 };
 
+mod derive;
+
 /// Ancho máximo de la vista previa (sección 10: en torno a 960x540).
 const PREVIEW_WIDTH: u32 = 960;
 /// Frecuencia máxima de la vista previa.
