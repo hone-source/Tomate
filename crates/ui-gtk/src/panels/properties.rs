@@ -7,6 +7,7 @@ use adw::prelude::*;
 use tomate_core::client::{Activity, Command, SourceKind};
 
 use crate::ctx::Ctx;
+use crate::labels;
 
 pub fn present(ctx: &Rc<Ctx>, id: &str, parent: &impl IsA<gtk::Widget>) {
     let snap = ctx.snapshot();
@@ -18,14 +19,14 @@ pub fn present(ctx: &Rc<Ctx>, id: &str, parent: &impl IsA<gtk::Widget>) {
     let general = adw::PreferencesGroup::builder()
         .description(format!(
             "{} · las fuentes son globales: los cambios afectan a todas las escenas que la usan",
-            src.kind.label()
+            labels::source_kind(&src.kind)
         ))
         .build();
     let name = adw::EntryRow::builder()
         .title("Nombre")
         .text(&src.name)
         .build();
-    let labels: Vec<&str> = Activity::ALL.iter().map(|a| a.label()).collect();
+    let labels: Vec<&str> = Activity::ALL.iter().map(|a| labels::activity(*a)).collect();
     let activity = adw::ComboRow::builder()
         .title("Actividad")
         .subtitle("«En espera» por ahora equivale a «Siempre activa»")
