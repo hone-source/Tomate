@@ -11,10 +11,6 @@ publish.workspace = true
 name = "tomate-dev"
 path = "src/bin/tomate-dev.rs"
 
-[[bin]]
-name = "tomate-secret-spike"
-path = "src/bin/secret-spike.rs"
-
 [dependencies]
 tomate-protocol.workspace = true
 serde.workspace = true
