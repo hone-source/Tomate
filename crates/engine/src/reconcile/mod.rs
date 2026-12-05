@@ -2,58 +2,31 @@
 //! revisión, aplica lo que cambió, reporta la revisión aplicada y reintenta lo que falló con
 //! espera creciente.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use tomate_protocol::browser::{FrameMode, ViewSpec, ViewState};
+use tomate_protocol::browser::ViewState;
 use tomate_protocol::engine::{
-    Capabilities, CoreToEngine, DestinationState, EngineSpec, EngineToCore, Id, ObjectRef,
-    ObjectState, Rev, Secret, SourceKind, VideoPath,
+    Capabilities, CoreToEngine, EngineSpec, EngineToCore, Id, ObjectRef, ObjectState, Rev, Secret,
 };
 
-use crate::browser::BrowserLink;
 use crate::ctx::{Ctx, Event, log};
-use crate::destination::{self, DEFAULT_MAX_BACKOFF, DestHandle, DestParams};
-use crate::preview::PreviewLink;
+use crate::destinations::DestHandle;
 use crate::production::Production;
+use crate::production::preview::PreviewLink;
 use crate::scene;
-use crate::source::Source;
+use crate::sources::Source;
+use crate::sources::web::BrowserLink;
 
-const RETRY_MAX: Duration = Duration::from_secs(30);
-/// Un objeto que lleva esto funcionando antes de fallar vuelve a la espera mínima.
-const STABLE: Duration = Duration::from_secs(60);
+use self::retry::{Retry, STABLE};
+use self::sources::app_state;
 
-/// Reintentos con espera exponencial de un objeto que falló al aplicarse.
-#[derive(Default)]
-struct Retry {
-    rev: Rev,
-    attempts: u32,
-    next: Option<Instant>,
-}
-
-impl Retry {
-    fn due(&self, rev: Rev) -> bool {
-        self.rev != rev || self.next.is_none_or(|t| Instant::now() >= t)
-    }
-
-    fn fail(&mut self, rev: Rev) {
-        if self.rev != rev {
-            self.rev = rev;
-            self.attempts = 0;
-        }
-        self.attempts += 1;
-        let wait = Duration::from_secs(1 << (self.attempts - 1).min(5)).min(RETRY_MAX);
-        self.next = Some(Instant::now() + wait);
-    }
-
-    /// Arrancó bien: no hay reintento pendiente, pero se conserva el número de intentos hasta
-    /// que el objeto demuestre estar estable.
-    fn started(&mut self) {
-        self.next = None;
-    }
-}
+mod destinations;
+mod preview;
+mod retry;
+mod sources;
 
 pub(crate) struct Engine {
     ctx: Arc<Ctx>,
@@ -343,84 +316,6 @@ impl Engine {
         self.teardown(None);
     }
 
-    fn source_failed(&mut self, id: Id, rev: Rev, reason: String) {
-        if self.sources.get(&id).is_some_and(|s| s.rev == rev) {
-            let src = self.sources.remove(&id).unwrap();
-            let retry = self.source_retry.entry(id.clone()).or_default();
-            if src.started.elapsed() > STABLE {
-                *retry = Retry::default();
-            }
-            retry.fail(rev);
-            src.stop(&self.ctx);
-            self.ctx
-                .error(Some(ObjectRef::Source(id.clone())), true, reason.clone());
-            self.report(ObjectRef::Source(id), rev, ObjectState::Failed { reason });
-        }
-    }
-
-    /// Estado de una fuente web en marcha según el enlace y su vista.
-    fn web_status(&self, id: &Id) -> ObjectState {
-        if self.browser.is_none() {
-            return ObjectState::Waiting {
-                reason: "sin browser-host".into(),
-            };
-        }
-        match self.web_states.get(id) {
-            Some(ViewState::Loaded) => ObjectState::Ok,
-            _ => ObjectState::Waiting {
-                reason: "cargando la página".into(),
-            },
-        }
-    }
-
-    /// Informa del estado de las fuentes web en marcha tras un cambio del enlace con el
-    /// browser-host.
-    fn report_web_sources(&mut self) {
-        let running: Vec<(Id, Rev)> = self
-            .sources
-            .values()
-            .filter(|s| s.is_web())
-            .map(|s| (s.id.clone(), s.rev))
-            .collect();
-        for (id, rev) in running {
-            let st = self.web_status(&id);
-            self.report(ObjectRef::Source(id), rev, st);
-        }
-    }
-
-    /// Declara al browser-host las vistas de las fuentes web en marcha. Una fuente oculta en
-    /// programa sigue abierta a frecuencia reducida, para no perder alertas (sección 5).
-    fn sync_views(&mut self, spec: &EngineSpec, layouts: &HashMap<Id, scene::Layout>) {
-        let Some(link) = self.browser.as_mut() else {
-            return;
-        };
-        let mode = match self.prod.as_ref().map(|p| &p.path) {
-            Some(VideoPath::Software) => FrameMode::Shm,
-            _ => FrameMode::DmaBuf,
-        };
-        let views = spec
-            .sources
-            .iter()
-            .filter(|s| self.sources.contains_key(&s.id))
-            .filter_map(|s| match &s.kind {
-                SourceKind::Browser { url, width, height } => Some(ViewSpec {
-                    id: s.id.clone(),
-                    url: url.clone(),
-                    width: *width,
-                    height: *height,
-                    fps: spec.canvas.fps,
-                    hidden: !layouts
-                        .get(&s.id)
-                        .and_then(|l| l.video)
-                        .is_some_and(|v| v.shown),
-                    mode,
-                }),
-                _ => None,
-            })
-            .collect();
-        link.send_views(views);
-    }
-
     fn report(&mut self, object: ObjectRef, rev: Rev, state: ObjectState) {
         if self
             .reported
@@ -512,130 +407,6 @@ impl Engine {
         self.report_removed(&spec);
     }
 
-    /// La rama de vista previa existe mientras el núcleo la pide y hay canal con la app.
-    fn reconcile_preview(&mut self, spec: &EngineSpec) {
-        let p = &spec.preview;
-        let link = self.ctx.preview.lock().unwrap().is_some();
-        let want = (p.enabled && p.width > 0 && p.height > 0 && p.fps > 0)
-            .then_some((p.width, p.height, p.fps));
-        let Some(prod) = self.prod.as_mut() else {
-            return;
-        };
-        let (want, idle) = match want {
-            None => (None, ObjectState::Inactive),
-            Some(_) if !link => (
-                None,
-                ObjectState::Waiting {
-                    reason: "sin canal con la app".into(),
-                },
-            ),
-            // Falló hace poco: sigue retirada hasta el reintento.
-            Some(_) if !self.preview_retry.due(p.rev) => return,
-            Some(w) => (Some(w), ObjectState::Ok),
-        };
-        match prod.set_preview(&self.ctx, want) {
-            Ok(()) => {
-                if want.is_some() {
-                    self.preview_retry.started();
-                }
-                self.report(ObjectRef::Preview, p.rev, idle);
-            }
-            Err(reason) => {
-                log(format!("vista previa: {reason}"));
-                self.preview_retry.fail(p.rev);
-                self.report(ObjectRef::Preview, p.rev, ObjectState::Failed { reason });
-            }
-        }
-    }
-
-    fn reconcile_sources(&mut self, spec: &EngineSpec, layouts: &HashMap<Id, scene::Layout>) {
-        let stale: Vec<Id> = self
-            .sources
-            .iter()
-            .filter(|(id, s)| {
-                !spec
-                    .sources
-                    .iter()
-                    .find(|n| &n.id == *id)
-                    .is_some_and(|n| n.rev == s.rev && scene::wanted(n, layouts.get(*id)))
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in stale {
-            self.sources.remove(&id).unwrap().stop(&self.ctx);
-        }
-        self.source_retry
-            .retain(|id, _| spec.sources.iter().any(|s| &s.id == id));
-
-        for src in &spec.sources {
-            let object = ObjectRef::Source(src.id.clone());
-            let layout = layouts[&src.id];
-            if let Some(s) = self.sources.get(&src.id) {
-                s.set_layout(layout);
-                continue;
-            }
-            if !scene::wanted(src, Some(&layout)) {
-                self.report(object, src.rev, ObjectState::Inactive);
-                continue;
-            }
-            if !self
-                .source_retry
-                .get(&src.id)
-                .is_none_or(|r| r.due(src.rev))
-            {
-                continue;
-            }
-            let remote = match &src.kind {
-                SourceKind::Screen { .. } => match self.remotes.get(&src.id) {
-                    Some(fd) => match fd.try_clone() {
-                        Ok(fd) => Some(fd),
-                        Err(e) => {
-                            let reason = format!("duplicar el remoto de PipeWire: {e}");
-                            self.report(object, src.rev, ObjectState::Failed { reason });
-                            continue;
-                        }
-                    },
-                    None => {
-                        let reason = "falta el remoto de PipeWire".to_string();
-                        self.report(object, src.rev, ObjectState::Waiting { reason });
-                        continue;
-                    }
-                },
-                _ => None,
-            };
-            let prod = self.prod.as_ref().unwrap();
-            match Source::start(&self.ctx, prod, src, layout, remote) {
-                Ok(s) => {
-                    let web = s.is_web();
-                    let app = s.app_node.is_some();
-                    self.sources.insert(src.id.clone(), s);
-                    if let Some(r) = self.source_retry.get_mut(&src.id) {
-                        r.started();
-                    }
-                    let state = if web {
-                        // El estado lo da la vista: el browser-host lo reenvía al declararla.
-                        self.web_states.remove(&src.id);
-                        self.web_status(&src.id)
-                    } else if app {
-                        // El hilo de PipeWire avisa en cuanto tenga streams enlazados.
-                        app_state(false)
-                    } else {
-                        ObjectState::Ok
-                    };
-                    self.report(object, src.rev, state);
-                }
-                Err(reason) => {
-                    log(format!("fuente «{}»: {reason}", src.id));
-                    self.source_retry
-                        .entry(src.id.clone())
-                        .or_default()
-                        .fail(src.rev);
-                    self.report(object, src.rev, ObjectState::Failed { reason });
-                }
-            }
-        }
-    }
-
     fn reconcile_scenes(&mut self, spec: &EngineSpec) {
         // La disposición ya se aplicó a los pads en `reconcile_sources`.
         for s in &spec.scenes {
@@ -648,97 +419,6 @@ impl Engine {
             _ => ObjectState::Ok,
         };
         self.report(ObjectRef::Program, spec.program.rev, state);
-    }
-
-    fn reconcile_destinations(&mut self, spec: &EngineSpec) {
-        let gone: Vec<Id> = self
-            .dests
-            .keys()
-            .filter(|id| !spec.destinations.iter().any(|d| &d.id == *id))
-            .cloned()
-            .collect();
-        for id in gone {
-            self.dests.remove(&id).unwrap().stop();
-        }
-
-        for d in &spec.destinations {
-            let object = ObjectRef::Destination(d.id.clone());
-            let profile = spec.profiles.iter().find(|p| p.id == d.profile);
-            let want = match profile {
-                _ if !d.enabled => Err(ObjectState::Inactive),
-                None => Err(ObjectState::Waiting {
-                    reason: format!("perfil desconocido «{}»", d.profile),
-                }),
-                Some(_) if d.uses_key && !self.keys.contains_key(&d.id) => {
-                    Err(ObjectState::Waiting {
-                        reason: "falta la stream key".into(),
-                    })
-                }
-                Some(p) => Ok((p.video.clone(), p.audio.clone())),
-            };
-            if let Some(h) = self.dests.get(&d.id) {
-                let same = want
-                    .as_ref()
-                    .is_ok_and(|(v, a)| *v == h.venc && *a == h.aenc && h.rev == d.rev);
-                if !same {
-                    self.dests.remove(&d.id).unwrap().stop();
-                }
-            }
-            match want {
-                Err(state) => self.report(object, d.rev, state),
-                Ok(_) if self.dests.contains_key(&d.id) => {}
-                Ok((venc, aenc)) => {
-                    let prod = self.prod.as_mut().unwrap();
-                    if let Err(reason) = prod
-                        .ensure_video(&venc)
-                        .and_then(|_| prod.ensure_audio(&aenc))
-                    {
-                        self.report(object, d.rev, ObjectState::Failed { reason });
-                        continue;
-                    }
-                    let params = DestParams {
-                        id: d.id.clone(),
-                        rev: d.rev,
-                        url: d.url.clone(),
-                        key: if d.uses_key {
-                            self.keys.get(&d.id).cloned()
-                        } else {
-                            None
-                        },
-                        venc,
-                        aenc,
-                        max_backoff: d
-                            .reconnect_max_s
-                            .map_or(DEFAULT_MAX_BACKOFF, |s| Duration::from_secs(s.into())),
-                    };
-                    let handle = destination::spawn(
-                        self.ctx.clone(),
-                        prod.router.clone(),
-                        prod.base_time,
-                        params,
-                    );
-                    self.dests.insert(d.id.clone(), handle);
-                    // El hilo del destino reporta su estado; esto solo sirve para que un
-                    // `Inactive` posterior no se tome por repetido.
-                    self.reported.insert(
-                        object,
-                        (
-                            d.rev,
-                            ObjectState::Destination(DestinationState::Connecting { attempt: 0 }),
-                        ),
-                    );
-                }
-            }
-        }
-
-        let used_v: HashSet<_> = self.dests.values().map(|h| h.venc.clone()).collect();
-        let used_a: HashSet<_> = self.dests.values().map(|h| h.aenc.clone()).collect();
-        if let Some(prod) = self.prod.as_mut() {
-            prod.retain_branches(&used_v, &used_a);
-        }
-        for p in &spec.profiles {
-            self.report(ObjectRef::Profile(p.id.clone()), p.rev, ObjectState::Ok);
-        }
     }
 
     /// Reporta `Removed` para los objetos que ya no están en el spec.
@@ -759,17 +439,6 @@ impl Engine {
         for (o, rev) in gone {
             self.reported.remove(&o);
             self.ctx.status(o, rev, ObjectState::Removed);
-        }
-    }
-}
-
-/// Estado de una fuente de aplicación según tenga o no streams enlazados.
-fn app_state(linked: bool) -> ObjectState {
-    if linked {
-        ObjectState::Ok
-    } else {
-        ObjectState::Waiting {
-            reason: "La aplicación no está emitiendo audio".into(),
         }
     }
 }
