@@ -19,10 +19,10 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::thread;
 
-use tomate_core::browser_host::{BrowserEvent, BrowserHost};
-use tomate_core::child::ChildEvent;
-use tomate_core::engine_host::{EngineHost, HostEvent};
-use tomate_core::portal::ScreenCapture;
+use tomate_core::processes::browser::{BrowserEvent, BrowserHost};
+use tomate_core::processes::child::ChildEvent;
+use tomate_core::processes::engine::{EngineHost, HostEvent};
+use tomate_core::services::portal::ScreenCapture;
 use tomate_core::spec::SpecModel;
 use tomate_protocol::engine::{EngineSpec, EngineToCore, Id, Secret, SourceKind};
 
