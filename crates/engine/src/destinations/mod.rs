@@ -14,8 +14,11 @@ use tomate_protocol::engine::{
 };
 
 use crate::ctx::{Ctx, log};
-use crate::output::Output;
 use crate::production::Router;
+
+use self::output::Output;
+
+pub(crate) mod output;
 
 const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
 /// Tope por defecto de la espera entre intentos. Provisional: la sección 8 deja el valor por
