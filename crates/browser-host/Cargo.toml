@@ -11,10 +11,6 @@ publish.workspace = true
 name = "tomate-browser-host"
 path = "src/main.rs"
 
-[[bin]]
-name = "tomate-browser-spike"
-path = "src/bin/spike.rs"
-
 [dependencies]
 tomate-protocol.workspace = true
 # Exige CEF 158.0.6. Se compila con CEF_PATH=<repo>/third_party/cef-158.0.6/cef_linux_x86_64
