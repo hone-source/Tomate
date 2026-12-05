@@ -8,6 +8,7 @@ use tomate_core::client::{Canvas, Command, Profile};
 use tomate_protocol::engine::Secret;
 
 use crate::ctx::Ctx;
+use crate::labels;
 
 const RESOLUTIONS: [(u32, u32); 3] = [(1280, 720), (1920, 1080), (2560, 1440)];
 const FPS: [u32; 3] = [24, 30, 60];
@@ -120,7 +121,7 @@ fn profiles_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
         .build();
     let path = adw::ActionRow::builder()
         .title("Ruta de vídeo")
-        .subtitle(snap.video_path())
+        .subtitle(labels::video_path(&snap))
         .use_markup(false)
         .build();
     detected.add(&path);
