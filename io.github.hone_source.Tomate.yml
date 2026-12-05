@@ -6,9 +6,8 @@
 #   flatpak run io.github.hone_source.Tomate
 #
 # La orden por defecto es la app. El núcleo lanza tomate-engine y tomate-browser-host (por zypak,
-# con el sandbox de Chromium). Siguen instalados, con --command=: tomate-dev, tomate-browser-spike
-# (spike 1), tomate-secret-spike (spike 3) y
-# tomate-audio-spike (spike 4).
+# con el sandbox de Chromium). Sigue instalado, con --command=, tomate-dev (el motor sin la UI) y
+# sus páginas web de prueba en /app/share/tomate-dev/.
 app-id: io.github.hone_source.Tomate
 runtime: org.gnome.Platform
 runtime-version: '51'
@@ -86,23 +85,18 @@ modules:
     build-commands:
       - cargo build --release -p tomate-ui-gtk -p tomate-core -p tomate-engine -p tomate-browser-host
         --bin tomate --bin tomate-dev --bin tomate-engine --bin tomate-browser-host
-        --bin tomate-browser-spike --bin tomate-secret-spike --bin tomate-audio-spike
       - install -Dm755 target/release/tomate /app/bin/tomate
       - install -Dm644 data/io.github.hone_source.Tomate.desktop
         /app/share/applications/io.github.hone_source.Tomate.desktop
       - install -Dm644 data/io.github.hone_source.Tomate.svg
         /app/share/icons/hicolor/scalable/apps/io.github.hone_source.Tomate.svg
       - install -Dm755 target/release/tomate-dev /app/bin/tomate-dev
-      - install -Dm755 target/release/tomate-secret-spike /app/bin/tomate-secret-spike
-      - install -Dm755 target/release/tomate-audio-spike /app/bin/tomate-audio-spike
       - install -Dm755 target/release/tomate-engine /app/bin/tomate-engine
       - install -Dm755 target/release/tomate-browser-host /app/lib/cef/tomate-browser-host
       - install -Dm755 browser-host.sh /app/bin/tomate-browser-host
-      - install -Dm755 target/release/tomate-browser-spike /app/lib/cef/tomate-browser-spike
-      - install -Dm755 launcher.sh /app/bin/tomate-browser-spike
-      # Páginas de prueba: el renderizador en el sandbox de zypak no lee el directorio personal.
-      - install -Dm644 -t /app/share/tomate-spike crates/browser-host/spike/*.html
-        crates/browser-host/spike/alpha.webm
+      # Páginas de prueba de tomate-dev: el renderizador en el sandbox de zypak no lee el
+      # directorio personal.
+      - install -Dm644 -t /app/share/tomate-dev dev/pages/test-page.html dev/pages/alpha.webm
     sources:
       - type: dir
         path: .
@@ -111,16 +105,8 @@ modules:
           - third_party
           - build-dir
           - repo
-          - spike-out
           - .flatpak-builder
           - .git
-      - type: script
-        dest-filename: launcher.sh
-        commands:
-          - export LD_LIBRARY_PATH=/app/lib/cef
-          - export ZYPAK_CEF_LIBRARY_PATH=/app/lib/cef/libcef.so
-          - export SPIKE_PAGE=file:///app/share/tomate-spike/test-page.html
-          - exec zypak-wrapper /app/lib/cef/tomate-browser-spike "$@"
       - type: script
         dest-filename: browser-host.sh
         commands:
