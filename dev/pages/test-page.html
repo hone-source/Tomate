@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Spike Browser Source</title>
+<title>Página de prueba de Tomate</title>
 <style>
   html, body { margin: 0; background: transparent; overflow: hidden; }
   #box {
@@ -14,8 +14,8 @@
 <div id="box"></div>
 <video id="v" src="alpha.webm" autoplay loop muted playsinline></video>
 <script>
-  // Los mensajes [ALERT] llevan un contador y la hora de la página: el host
-  // comprueba que no se pierdan con la frecuencia reducida y mide la latencia.
+  // Los mensajes [ALERT] llevan un contador y la hora de la página: con
+  // TOMATE_WEB_CONSOLE=1 se ve en el registro que no se pierden con la frecuencia reducida.
   let seq = 0;
   setInterval(() => console.log(`[ALERT] seq=${seq++} t=${Date.now()}`), 2000);
 
