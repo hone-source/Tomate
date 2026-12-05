@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::document::{Collection, Document, Profiles, SCHEMA_VERSION, Settings};
+use super::{Collection, Document, Profiles, SCHEMA_VERSION, Settings};
 
 const SETTINGS: &str = "settings.toml";
 const COLLECTION: &str = "collection.toml";
