@@ -8,8 +8,9 @@ use adw::prelude::*;
 
 use tomate_core::client::{Activity, Command, Id, Snapshot, Source, SourceKind};
 
+use super::properties;
 use crate::ctx::Ctx;
-use crate::properties;
+use crate::labels;
 use crate::widgets::{dim_caption, dock, footer, icon_button};
 
 struct Row {
@@ -164,9 +165,12 @@ pub fn build(ctx: &Rc<Ctx>) -> gtk::Box {
 }
 
 fn subtitle(src: &Source) -> String {
-    let mut parts = vec![src.kind.label().to_string(), src.kind.detail()];
+    let mut parts = vec![
+        labels::source_kind(&src.kind).to_string(),
+        labels::source_detail(&src.kind),
+    ];
     if src.activity != Activity::Always {
-        parts.push(src.activity.label().to_lowercase());
+        parts.push(labels::activity(src.activity).to_lowercase());
     }
     if let Some(status) = &src.status {
         parts.push(status.clone());
@@ -176,7 +180,7 @@ fn subtitle(src: &Source) -> String {
 
 fn build_row(ctx: &Rc<Ctx>, scene: &str, src: &Source, key: String) -> (gtk::Box, Row) {
     let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    row_box.append(&gtk::Image::from_icon_name(src.kind.icon()));
+    row_box.append(&gtk::Image::from_icon_name(labels::source_icon(&src.kind)));
     let text = gtk::Box::new(gtk::Orientation::Vertical, 0);
     text.set_hexpand(true);
     let name = gtk::Label::builder()
@@ -236,7 +240,7 @@ fn fill_add_menu(ctx: &Rc<Ctx>, popover: &gtk::Popover, scene: &str) {
         },
     ];
     for kind in kinds {
-        let button = menu_button(kind.icon(), kind.label());
+        let button = menu_button(labels::source_icon(&kind), labels::source_kind(&kind));
         let (ctx, popover, scene) = (ctx.clone(), popover.clone(), scene.to_string());
         button.connect_clicked(move |_| {
             popover.popdown();
@@ -266,11 +270,6 @@ fn fill_add_menu(ctx: &Rc<Ctx>, popover: &gtk::Popover, scene: &str) {
         move |_| fill_app_menu(&ctx, &popover, &scene)
     });
     menu.append(&app_audio);
-    // Lo que el motor aún no sabe capturar.
-    let camera = menu_button("camera-web-symbolic", "Cámara");
-    camera.set_sensitive(false);
-    camera.set_tooltip_text(Some("Todavía no disponible: el motor aún no lo captura"));
-    menu.append(&camera);
 
     let existing = existing_elsewhere(&snap, scene);
     if !existing.is_empty() {
@@ -350,7 +349,13 @@ fn existing_elsewhere(s: &Snapshot, scene: &str) -> Vec<(Id, &'static str, Strin
     s.sources
         .iter()
         .filter(|src| !here.contains(&&src.id))
-        .map(|src| (src.id.clone(), src.kind.icon(), src.name.clone()))
+        .map(|src| {
+            (
+                src.id.clone(),
+                labels::source_icon(&src.kind),
+                src.name.clone(),
+            )
+        })
         .collect()
 }
 
