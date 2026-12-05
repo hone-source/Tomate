@@ -8,8 +8,9 @@ use gtk::{gio, glib};
 use tomate_core::client::{Command, ProcessState, Snapshot};
 
 use crate::ctx::Ctx;
+use crate::panels::{destinations, mixer, scenes, sources};
 use crate::widgets::hms;
-use crate::{destinations, mixer, preview, scenes, settings, sources};
+use crate::{labels, preview, settings};
 
 pub fn build(app: &adw::Application) {
     // Una segunda activación (por ejemplo, volver a lanzar la app) no crea otro núcleo.
@@ -232,7 +233,7 @@ fn status_bar(ctx: &Rc<Ctx>) -> gtk::Box {
     ctx.listen(move |s| {
         set_process(&engine, "Motor", &s.engine);
         set_process(&browser, "Navegador", &s.browser_host);
-        path.set_label(&format!("Vídeo: {}", s.video_path()));
+        path.set_label(&format!("Vídeo: {}", labels::video_path(s)));
         let web = s
             .sources
             .iter()
