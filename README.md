@@ -36,6 +36,20 @@ tools/sdk                           # shell dentro del SDK
 
 Para el editor, `rust-toolchain.toml` fija el Rust del host a la misma versión que el SDK.
 
+## Estructura del código
+
+Los cinco crates de `crates/` y su papel están en la sección 11 de [docs/Arquitectura.md](docs/Arquitectura.md). Por dentro:
+
+| Crate | Módulos |
+| --- | --- |
+| `protocol` | `engine`, `browser` y `preview` (mensajes de cada canal) y `wire` (tramas y `SCM_RIGHTS`) |
+| `core` | `client` (frontera con la UI), `runtime` (el hilo del núcleo: órdenes, destinos, pantallas, procesos hijos e instantánea), `model` (documento del usuario, edición y persistencia), `spec` (spec del motor, regla 8 y derivación desde el documento), `processes` (supervisión del motor, del browser-host, enlace de medios y vista previa) y `services` (portal y almacén de secretos) |
+| `engine` | `reconcile` (spec → estado real, por tipo de objeto), `sources` (fuentes, su paso a `P`, fuentes web y audio por aplicación), `production` (pipeline `P`, reparto de paquetes y vista previa), `destinations` (supervisor y pipeline de salida de cada destino), `scene`, `probe` y `ctx` |
+| `browser-host` | `link` (canales con el núcleo y el motor), `views` (vistas web) y `handlers` (CEF) |
+| `ui-gtk` | `window`, `panels` (escenas, fuentes, propiedades, mezclador y destinos), `settings`, `preview`, `labels` (textos, iconos y CSS con que se presentan los datos del núcleo) y `widgets` |
+
+Herramientas de desarrollo: `tomate-dev` (el motor sin la UI) con los specs y páginas de `dev/`, y `tools/rtmp-sink` como receptor RTMP local.
+
 ## Ejecutar la app
 
 `tomate` (crate `ui-gtk`) es la app: la UI y el núcleo en el mismo proceso. El núcleo lanza el motor (`tomate-engine`) y, si hay fuentes web, el browser-host (`tomate-browser-host`, fuera de Flatpak con `--no-sandbox`); los busca junto a su propio ejecutable, o en `TOMATE_ENGINE` y `TOMATE_BROWSER_HOST`.
@@ -50,29 +64,29 @@ La configuración va en `$XDG_CONFIG_HOME/tomate/` (`settings.toml`, `collection
 Para probar sin Twitch, un receptor local y un destino con servidor `rtmp://127.0.0.1:19352/live` y stream key `key`:
 
 ```bash
-crates/engine/spike/rtmp-sink.sh 19352 /tmp/tomate-rx
+tools/rtmp-sink 19352 /tmp/tomate-rx
 ```
 
-Lo que el motor aún no hace aparece desactivado o no aparece: cámara, audio del escritorio, transiciones, offset de sincronía, medidores de nivel y estadísticas. El panel superior es la vista previa del programa que entrega el motor; mientras no llegan frames (motor arrancando o caído) muestra un esquema de la escena.
+Lo que el motor aún no hace aparece desactivado o no aparece: audio del escritorio, transiciones, offset de sincronía, medidores de nivel y estadísticas. El panel superior es la vista previa del programa que entrega el motor; mientras no llegan frames (motor arrancando o caído) muestra un esquema de la escena.
 
 ## Probar el motor sin UI
 
-`tomate-dev` lanza el motor a través del supervisor del núcleo y le envía un spec escrito en TOML (ejemplo en `crates/core/dev/ejemplo.toml`, con receptores locales de `crates/engine/spike/rtmp-sink.sh`). Las stream keys no van en el archivo: la del destino `a` se lee de `TOMATE_DEV_KEY_A`.
+`tomate-dev` lanza el motor a través del supervisor del núcleo y le envía un spec escrito en TOML (ejemplo en `dev/ejemplo.toml`, con receptores locales de `tools/rtmp-sink`). Las stream keys no van en el archivo: la del destino `a` se lee de `TOMATE_DEV_KEY_A`.
 
 ```bash
 tools/sdk cargo build --release --workspace
-tools/sdk env TOMATE_DEV_KEY_A=<key> target/release/tomate-dev crates/core/dev/ejemplo.toml
+tools/sdk env TOMATE_DEV_KEY_A=<key> target/release/tomate-dev dev/ejemplo.toml
 ```
 
 Órdenes por la entrada estándar: `reload` (relee el archivo), `start <destino>`, `stop <destino>`, `reload-web <fuente>` y `quit`. Ningún destino arranca solo. Las fuentes de pantalla abren el diálogo del portal. `TOMATE_VIDEO_PATH=software` fuerza la ruta de CPU (`compositor` + `x264enc`).
 
-Fuentes web: `crates/core/dev/web.toml` pone la página de prueba de `crates/browser-host/spike/` sobre unas barras. Una URL sin esquema es una ruta relativa al archivo; `TOMATE_DEV_URL_<ID>` la sustituye, para no escribir en el archivo el token de un widget real. `tomate-dev` lanza el browser-host cuando hay alguna fuente web (fuera de Flatpak con `--no-sandbox`) y el motor le declara las vistas. `TOMATE_WEB_CONSOLE=1` vuelca la consola de las páginas en el registro.
+Fuentes web: `dev/web.toml` pone la página de prueba de `dev/pages/` sobre unas barras. Una URL sin esquema es una ruta relativa al archivo; `TOMATE_DEV_URL_<ID>` la sustituye, para no escribir en el archivo el token de un widget real. `tomate-dev` lanza el browser-host cuando hay alguna fuente web (fuera de Flatpak con `--no-sandbox`) y el motor le declara las vistas. `TOMATE_WEB_CONSOLE=1` vuelca la consola de las páginas en el registro.
 
 ```bash
-tools/sdk target/release/tomate-dev crates/core/dev/web.toml
+tools/sdk target/release/tomate-dev dev/web.toml
 ```
 
-Dentro de Flatpak, con el sandbox de Chromium por zypak y el plugin parcheado del manifiesto (las páginas de prueba se instalan en `/app/share/tomate-spike/`):
+Dentro de Flatpak, con el sandbox de Chromium por zypak y el plugin parcheado del manifiesto (el renderizador no lee el directorio personal: las páginas de prueba se instalan en `/app/share/tomate-dev/` y se eligen con, por ejemplo, `--env=TOMATE_DEV_URL_WEB=file:///app/share/tomate-dev/test-page.html`):
 
 ```bash
 flatpak run --filesystem=<directorio del spec> --command=tomate-dev io.github.hone_source.Tomate <spec.toml>
@@ -80,7 +94,7 @@ flatpak run --filesystem=<directorio del spec> --command=tomate-dev io.github.ho
 
 ## Flatpak
 
-`io.github.hone_source.Tomate.yml` es un manifiesto **de desarrollo**: la red está abierta al compilar, CEF sale de `third_party/` y no hay metainfo. Construye la app (orden por defecto), el motor, el browser-host con zypak, el plugin `va` parcheado, `tomate-dev` y los binarios de los spikes. Incluye una entrada de escritorio y un icono provisional (`data/`).
+`io.github.hone_source.Tomate.yml` es un manifiesto **de desarrollo**: la red está abierta al compilar, CEF sale de `third_party/` y no hay metainfo. Construye la app (orden por defecto), el motor, el browser-host con zypak, el plugin `va` parcheado y `tomate-dev`. Incluye una entrada de escritorio y un icono provisional (`data/`).
 
 ```bash
 flatpak run org.flatpak.Builder --user --install --force-clean build-dir io.github.hone_source.Tomate.yml
