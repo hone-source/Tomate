@@ -8,6 +8,7 @@ use adw::prelude::*;
 use tomate_core::client::{Command, DestState, Destination, Id, Snapshot};
 
 use crate::ctx::Ctx;
+use crate::labels;
 use crate::settings;
 use crate::widgets::{dock, footer, pill, set_class};
 
@@ -62,8 +63,8 @@ pub fn build(ctx: &Rc<Ctx>) -> gtk::Box {
         for (r, d) in rows.borrow().iter().zip(&s.destinations) {
             r.row.set_title(&d.name);
             r.row.set_subtitle(&subtitle(s, d));
-            r.state.set_label(d.state.label());
-            set_class(&r.state, &STATE_CLASSES, d.state.css());
+            r.state.set_label(labels::dest_state(&d.state));
+            set_class(&r.state, &STATE_CLASSES, labels::dest_state_css(&d.state));
             r.switch.set_active(d.enabled);
         }
         true
@@ -102,9 +103,10 @@ fn build_row(ctx: &Rc<Ctx>, d: &Destination) -> Row {
 }
 
 fn subtitle(s: &Snapshot, d: &Destination) -> String {
-    let profile = s
-        .profile(&d.profile)
-        .map_or_else(|| "sin perfil".into(), |p| p.summary(s.canvas.fps));
+    let profile = s.profile(&d.profile).map_or_else(
+        || "sin perfil".into(),
+        |p| labels::profile_summary(p, s.canvas.fps),
+    );
     let shared: Vec<String> = s
         .sharing_with(d)
         .iter()
