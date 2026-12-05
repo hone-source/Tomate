@@ -20,7 +20,7 @@ pub fn field(grid: &gtk::Grid, row: i32, label: &str, widget: &impl IsA<gtk::Wid
     grid.attach(widget, 1, row, 1, 1);
 }
 
-/// Texto de ayuda atenuado que ocupa todo el ancho.
+/// Texto de ayuda atenuado que abarca el ancho total.
 pub fn note(text: &str) -> gtk::Label {
     let l = gtk::Label::builder()
         .label(text)
