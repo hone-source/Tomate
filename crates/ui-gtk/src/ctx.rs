@@ -13,9 +13,8 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use gtk::glib;
-use tomate_core::app::{Config, CoreHandle};
 use tomate_core::client::{Command, CoreEvent, Snapshot};
-use tomate_core::preview::{PreviewImage, PreviewSink};
+use tomate_core::{Config, CoreHandle, PreviewImage, PreviewSink};
 
 /// Recibe cada instantánea; devuelve `false` para darse de baja (diálogos ya cerrados).
 type Listener = Box<dyn Fn(&Snapshot) -> bool>;
