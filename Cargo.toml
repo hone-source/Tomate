@@ -32,7 +32,7 @@ gstreamer-allocators = { version = "0.25.4", features = ["v1_28"] }
 # Registro de PipeWire y enlaces del audio por aplicación (spike 4). MIT. Su bindgen necesita
 # libclang al compilar: extensión llvm23 del SDK.
 pipewire = "0.10.1"
-# El núcleo abre la sesión del portal de pantalla (también lo usa el binario del spike). MIT.
+# El núcleo abre la sesión del portal de pantalla. MIT.
 ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "screencast"] }
 # Socketpair y SCM_RIGHTS de los canales internos. Apache-2.0 o MIT.
 rustix = { version = "1", features = ["std", "net", "fs", "time", "stdio"] }
