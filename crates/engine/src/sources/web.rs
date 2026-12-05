@@ -21,7 +21,7 @@ use tomate_protocol::engine::Id;
 use tomate_protocol::wire::{self, Receiver, Sender};
 
 use crate::ctx::{Ctx, Event, log};
-use crate::source::Link;
+use crate::sources::Link;
 
 /// Diferencia entre el reloj de las muestras y la hora de llegada a partir de la cual el audio
 /// se vuelve a anclar (con `DISCONT`).
@@ -271,7 +271,7 @@ impl WebFeed {
 
 /// Envuelve el descriptor recibido en un `GstBuffer` sin copiar los píxeles: DMA-BUF como memoria
 /// `DmaBuf` (la copia a una superficie propia la hace `vapostproc` en `P`) y memfd como memoria
-/// `Fd` mapeable. Código del spike 2 (`crates/engine/spike/dmabuf.rs`).
+/// `Fd` mapeable. Medido en el spike 2 (`docs/spikes/02-motor-gstreamer.md`).
 fn into_buffer(alloc: &Allocators, f: &Frame, fd: OwnedFd) -> Result<gst::Buffer, String> {
     let size = if f.size > 0 {
         f.size as usize
