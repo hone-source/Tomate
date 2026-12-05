@@ -1,14 +1,11 @@
-//! Interfaz GTK4 + libadwaita. Sin lógica de medios: habla con el núcleo (`tomate_core::app`),
-//! que corre en el mismo proceso, por órdenes e instantáneas con revisión (regla 4).
+//! Interfaz GTK4 + libadwaita. Sin lógica de medios: habla con el núcleo ([`tomate_core::CoreHandle`]),
+//! que corre en el mismo proceso, por órdenes e instantáneas con revisión.
 
 mod ctx;
-mod destinations;
-mod mixer;
+mod labels;
+mod panels;
 mod preview;
-mod properties;
-mod scenes;
 mod settings;
-mod sources;
 mod widgets;
 mod window;
 
