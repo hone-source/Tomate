@@ -1,7 +1,7 @@
-//! Frontera núcleo ↔ UI (regla 4 y sección 9). La UI envía órdenes y se redibuja con la
+//! Frontera núcleo ↔ UI. La UI envía órdenes y se redibuja con la
 //! instantánea que publica el núcleo; cada instantánea lleva un número de revisión que sube con
-//! cada cambio. Ningún tipo de GStreamer aparece aquí (regla 1) y la stream key solo viaja de la UI
-//! al núcleo (regla 9).
+//! cada cambio. Ningún tipo de GStreamer aparece aquí y la stream key solo viaja de la UI
+//! al núcleo.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -64,19 +64,6 @@ impl Snapshot {
             .filter(|o| o.id != d.id && o.profile == d.profile)
             .collect()
     }
-
-    /// Descripción corta de la ruta de vídeo del motor.
-    pub fn video_path(&self) -> String {
-        use tomate_protocol::engine::VideoPath;
-        match &self.capabilities {
-            None => "sin datos del motor".into(),
-            Some(c) => match &c.video_path {
-                Some(VideoPath::Va) => "VA (vacompositor + vah264enc)".into(),
-                Some(VideoPath::Software) => "software (compositor + x264enc)".into(),
-                None => format!("no disponible: falta {}", c.missing.join(", ")),
-            },
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,34 +102,6 @@ pub enum SourceKind {
 }
 
 impl SourceKind {
-    pub fn label(&self) -> &'static str {
-        match self {
-            SourceKind::Screen => "Pantalla",
-            SourceKind::Microphone => "Micrófono",
-            SourceKind::AppAudio(_) => "Audio de aplicación",
-            SourceKind::Browser { .. } => "Navegador",
-        }
-    }
-
-    pub fn icon(&self) -> &'static str {
-        match self {
-            SourceKind::Screen => "video-display-symbolic",
-            SourceKind::Microphone => "audio-input-microphone-symbolic",
-            SourceKind::AppAudio(_) => "audio-speakers-symbolic",
-            SourceKind::Browser { .. } => "web-browser-symbolic",
-        }
-    }
-
-    /// Dispositivo, pantalla o tamaño, para los subtítulos.
-    pub fn detail(&self) -> String {
-        match self {
-            SourceKind::Screen => "elegida en el portal".into(),
-            SourceKind::Microphone => "dispositivo predeterminado".into(),
-            SourceKind::AppAudio(app) => app.name.clone(),
-            SourceKind::Browser { width, height, .. } => format!("{width}×{height}"),
-        }
-    }
-
     pub fn has_video(&self) -> bool {
         matches!(self, SourceKind::Screen | SourceKind::Browser { .. })
     }
@@ -167,14 +126,6 @@ pub enum Activity {
 
 impl Activity {
     pub const ALL: [Activity; 3] = [Activity::Always, Activity::WhenVisible, Activity::Standby];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Activity::Always => "Siempre activa",
-            Activity::WhenVisible => "Solo si es visible",
-            Activity::Standby => "En espera",
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -214,12 +165,6 @@ pub struct Profile {
     pub audio_kbps: u32,
 }
 
-impl Profile {
-    pub fn summary(&self, fps: u32) -> String {
-        format!("{}p{fps} · {} kbps · H.264", self.height, self.bitrate_kbps)
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Destination {
     pub id: Id,
@@ -256,32 +201,6 @@ pub enum DestState {
     Failed {
         reason: String,
     },
-}
-
-impl DestState {
-    pub fn label(&self) -> &'static str {
-        match self {
-            DestState::Stopped => "Detenido",
-            DestState::Starting | DestState::Waiting { .. } => "Esperando",
-            DestState::Connecting { .. } => "Conectando",
-            DestState::Live => "En vivo",
-            DestState::Reconnecting { .. } => "Reconectando",
-            DestState::Failed { .. } => "Fallido",
-        }
-    }
-
-    /// Clase CSS de la píldora de estado.
-    pub fn css(&self) -> &'static str {
-        match self {
-            DestState::Stopped => "stopped",
-            DestState::Starting | DestState::Waiting { .. } | DestState::Connecting { .. } => {
-                "connecting"
-            }
-            DestState::Live => "live",
-            DestState::Reconnecting { .. } => "reconnecting",
-            DestState::Failed { .. } => "failed",
-        }
-    }
 }
 
 /// Estado de un proceso hijo (motor o browser-host).
