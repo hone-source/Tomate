@@ -1,6 +1,6 @@
 # Spec de ejemplo para `tomate-dev`. Sin stream keys: la del destino «a» se lee de
 # TOMATE_DEV_KEY_A al ejecutar `start a`. Los destinos apuntan a los receptores locales de
-# `crates/engine/spike/rtmp-sink.sh` (puertos 19351-19353).
+# `tools/rtmp-sink` (puertos 19351-19353).
 
 [canvas]
 width = 1920
