@@ -1,6 +1,6 @@
 # Spec de prueba de las fuentes web para `tomate-dev` (hito 2). Las URLs sin esquema son rutas
 # relativas a este archivo; `TOMATE_DEV_URL_<ID>` las sustituye (por ejemplo, para un widget real
-# con token). Destino «b» en el receptor local de `crates/engine/spike/rtmp-sink.sh` (puerto 19352).
+# con token). Destino «b» en el receptor local de `tools/rtmp-sink` (puerto 19352).
 
 [canvas]
 width = 1920
@@ -16,7 +16,7 @@ kind = { type = "test_video", pattern = "smpte", width = 1920, height = 1080 }
 
 [[sources]]
 id = "web"
-kind = { type = "browser", url = "../../browser-host/spike/test-page.html", width = 800, height = 450 }
+kind = { type = "browser", url = "pages/test-page.html", width = 800, height = 450 }
 
 [[sources]]
 id = "tono"
