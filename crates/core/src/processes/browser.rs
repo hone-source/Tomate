@@ -1,4 +1,4 @@
-//! Lanzamiento y supervisión del browser-host (reglas 3 y 5), sobre [`crate::child`]. El núcleo no
+//! Lanzamiento y supervisión del browser-host, sobre [`super::child`]. El núcleo no
 //! gobierna las vistas: las declara el motor por el enlace de medios. Aquí solo se lanza el
 //! proceso, se vigila y se le entrega el enlace en cada arranque.
 
@@ -9,8 +9,8 @@ use std::thread::JoinHandle;
 use tomate_protocol::PROTOCOL_VERSION;
 use tomate_protocol::browser::{BrowserToCore, CoreToBrowser};
 
-use crate::child::{ChildEvent, Hooks, Link, Protocol, Supervisor};
-use crate::media_link::MediaLink;
+use super::child::{ChildEvent, Hooks, Link, Protocol, Supervisor};
+use super::media_link::MediaLink;
 
 pub type BrowserEvent = ChildEvent<BrowserToCore>;
 
