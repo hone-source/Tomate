@@ -12,9 +12,9 @@ use tomate_protocol::engine::{
 };
 use tomate_protocol::wire::Sender;
 
-use crate::apps::AppWatcher;
-use crate::browser::WebRegistry;
-use crate::preview::PreviewLink;
+use crate::production::preview::PreviewLink;
+use crate::sources::app_audio::AppWatcher;
+use crate::sources::web::WebRegistry;
 
 /// Eventos que recibe el hilo de control.
 pub(crate) enum Event {
