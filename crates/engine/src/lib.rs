@@ -1,17 +1,13 @@
-//! Motor GStreamer. Ningún tipo de GStreamer aparece en su interfaz pública (regla 1): se maneja
+//! Motor GStreamer. Ningún tipo de GStreamer aparece en su interfaz pública: se maneja
 //! solo con los mensajes de `tomate_protocol::engine` por el canal que le entrega el núcleo.
 
-mod apps;
-mod browser;
 mod ctx;
-mod destination;
-mod output;
-mod preview;
+mod destinations;
 mod probe;
 mod production;
 mod reconcile;
 mod scene;
-mod source;
+mod sources;
 
 use std::os::fd::OwnedFd;
 use std::process::ExitCode;
