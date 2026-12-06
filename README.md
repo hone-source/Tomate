@@ -44,9 +44,9 @@ Los cinco crates de `crates/` y su papel están en la sección 11 de [docs/Arqui
 | --- | --- |
 | `protocol` | `engine`, `browser` y `preview` (mensajes de cada canal) y `wire` (tramas y `SCM_RIGHTS`) |
 | `core` | `client` (frontera con la UI), `runtime` (el hilo del núcleo: órdenes, destinos, pantallas, procesos hijos e instantánea), `model` (documento del usuario, edición y persistencia), `spec` (spec del motor, regla 8 y derivación desde el documento), `processes` (supervisión del motor, del browser-host, enlace de medios y vista previa) y `services` (portal y almacén de secretos) |
-| `engine` | `reconcile` (spec → estado real, por tipo de objeto), `sources` (fuentes, su paso a `P`, fuentes web y audio por aplicación), `production` (pipeline `P`, reparto de paquetes y vista previa), `destinations` (supervisor y pipeline de salida de cada destino), `scene`, `probe` y `ctx` |
+| `engine` | `reconcile` (spec → estado real, por tipo de objeto), `sources` (fuentes, su paso a `P`, fuentes web y audio por aplicación), `production` (pipeline `P`, reparto de paquetes, niveles de audio y vista previa), `destinations` (supervisor y pipeline de salida de cada destino), `scene`, `probe` y `ctx` |
 | `browser-host` | `link` (canales con el núcleo y el motor), `views` (vistas web) y `handlers` (CEF) |
-| `ui-gtk` | Componentes de Relm4: `window` (raíz), `panels` (escenas, fuentes, propiedades, mezclador y destinos), `settings`, `preview` y `toasts`; `core_link` (órdenes al núcleo y reparto de cada instantánea), `labels` (textos, iconos y CSS con que se presentan los datos del núcleo), `widgets` y `style.css` (tema propio) |
+| `ui-gtk` | Componentes de Relm4: `window` (raíz), `panels` (escenas, fuentes, propiedades, mezclador y destinos), `settings`, `preview` y `toasts`; `core_link` (órdenes al núcleo y reparto de cada instantánea), `labels` (textos, iconos y CSS con que se presentan los datos del núcleo), `meter` (medidor de nivel), `widgets` y `style.css` (tema propio) |
 
 Herramientas de desarrollo: `tomate-dev` (el motor sin la UI) con los specs y páginas de `dev/`, y `tools/rtmp-sink` como receptor RTMP local.
 
@@ -67,7 +67,7 @@ Para probar sin Twitch, un receptor local y un destino con servidor `rtmp://127.
 tools/rtmp-sink 19352 /tmp/tomate-rx
 ```
 
-Lo que el motor aún no hace aparece desactivado o no aparece: audio del escritorio, transiciones, offset de sincronía, medidores de nivel y estadísticas. El panel superior es la vista previa del programa que entrega el motor; mientras no llegan frames (motor arrancando o caído) muestra un esquema de la escena.
+Lo que el motor aún no hace aparece desactivado o no aparece: audio del escritorio, transiciones, offset de sincronía y estadísticas. El mezclador muestra el nivel de cada fuente tras su fader y el de la mezcla que se transmite (tira «Salida»). El panel superior es la vista previa del programa que entrega el motor; mientras no llegan frames (motor arrancando o caído) muestra un esquema de la escena.
 
 ## Probar el motor sin UI
 
