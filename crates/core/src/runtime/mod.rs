@@ -12,9 +12,11 @@ use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use tomate_protocol::engine::{AudioApp, Capabilities, ObjectRef, ObjectState, Secret};
+use tomate_protocol::engine::{
+    self as proto, AudioApp, Capabilities, EngineToCore, ObjectRef, ObjectState, Secret,
+};
 
-use crate::client::{Command, CoreEvent, Id, ProcessState, Reply, Snapshot};
+use crate::client::{Command, CoreEvent, Id, Levels, ProcessState, Reply, Snapshot};
 use crate::model::persist::{self, OnDisk};
 use crate::model::{Document, SourceKindDoc};
 use crate::processes::browser::{BrowserEvent, BrowserHost};
@@ -268,6 +270,10 @@ impl Core {
                     let _ = reply.send(Reply { result, snapshot });
                 }
                 Ok(Input::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                // Telemetría de paso: ni cambia el estado ni genera instantánea.
+                Ok(Input::Engine(ChildEvent::Message(EngineToCore::Levels(l)))) => {
+                    (self.sink)(CoreEvent::Levels(Arc::new(levels(l))));
+                }
                 Ok(input) => {
                     self.handle(input);
                     let before = self.last.rev;
@@ -330,6 +336,13 @@ impl Core {
         for (_, cap) in self.screens.drain() {
             cap.close();
         }
+    }
+}
+
+fn levels(l: proto::Levels) -> Levels {
+    Levels {
+        program: l.program,
+        sources: l.sources.into_iter().map(|(id, lv)| (id.0, lv)).collect(),
     }
 }
 

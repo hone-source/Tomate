@@ -318,6 +318,16 @@ list.dock-list,
   border-bottom: 1px solid var(--border);
 }
 
+.mixer-output {
+  border-top: 1px solid var(--border);
+  border-bottom: none;
+  background: var(--panel-title);
+}
+
+.level-meter {
+  margin: 2px 0;
+}
+
 paned > separator {
   min-height: 4px;
   background: var(--bg);

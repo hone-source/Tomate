@@ -346,6 +346,32 @@ pub enum EngineToCore {
     /// Aplicaciones que tienen ahora algún stream de reproducción, sin duplicados y ordenadas.
     /// Se envía al arrancar y cada vez que cambia.
     AudioApps(Vec<AudioApp>),
+    /// Niveles de audio del último intervalo ([`LEVEL_INTERVAL_MS`]). Telemetría de ejecución:
+    /// no es estado ni lleva revisión.
+    Levels(Levels),
+}
+
+/// Intervalo de medida de los niveles de audio, en milisegundos.
+pub const LEVEL_INTERVAL_MS: u64 = 50;
+/// Nivel mínimo que reporta el motor, en dBFS.
+pub const LEVEL_FLOOR_DB: f32 = -100.0;
+
+/// Niveles de audio de un intervalo. Una fuente que no aparece no entregó audio en él (inactiva,
+/// fuera de programa o sin streams).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Levels {
+    /// Mezcla del programa, tras el volumen de cada fuente: lo que llega a los encoders.
+    pub program: Option<AudioLevel>,
+    /// Cada fuente de audio antes de su volumen (antes del fader).
+    pub sources: Vec<(Id, AudioLevel)>,
+}
+
+/// Nivel de un intervalo, con un valor por canal en dBFS. El motor no baja de [`LEVEL_FLOOR_DB`]
+/// (el silencio digital sería −∞).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AudioLevel {
+    pub peak_db: Vec<f32>,
+    pub rms_db: Vec<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

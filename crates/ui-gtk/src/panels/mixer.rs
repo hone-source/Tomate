@@ -1,16 +1,19 @@
 //! Mezclador de audio: una tira por fuente con audio de la escena en programa (incluido el audio
-//! de las Browser Sources). Volumen y silencio; los medidores de nivel llegarán cuando el motor
-//! publique los niveles como eventos.
+//! de las Browser Sources), con medidor, volumen y silencio, y una tira «Salida» con el nivel de la
+//! mezcla que se transmite. El motor mide cada fuente antes del fader: el medidor le suma el
+//! volumen de la tira y la pinta en gris si está silenciada u oculta.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gtk::prelude::*;
 use relm4::factory::FactoryVecDeque;
 use relm4::prelude::*;
-use tomate_core::client::{Command, Id, Snapshot};
+use tomate_core::client::{Command, Id, Levels, Snapshot};
 
 use crate::core_link::CoreLink;
+use crate::meter::Meter;
 use crate::widgets::db;
 
 const MIN_DB: f64 = -60.0;
@@ -19,6 +22,8 @@ const MAX_DB: f64 = 6.0;
 #[derive(Debug)]
 pub enum MixerMsg {
     Snapshot(Arc<Snapshot>),
+    /// Unas 20 veces por segundo: actualiza los medidores sin tocar las tiras.
+    Levels(Arc<Levels>),
 }
 
 pub struct Mixer {
@@ -26,6 +31,11 @@ pub struct Mixer {
     strips: FactoryVecDeque<Strip>,
     /// (id, nombre) de las tiras actuales: si cambia, se reconstruyen.
     keys: Vec<(Id, String)>,
+    /// Medidor de cada tira, con la ganancia que se le suma y si va en gris. Se actualizan
+    /// directamente, sin reevaluar las tiras de la factoría con cada medida.
+    meters: HashMap<Id, (Meter, f64, bool)>,
+    /// Mezcla del programa.
+    program: Meter,
 }
 
 #[relm4::component(pub)]
@@ -66,6 +76,20 @@ impl SimpleComponent for Mixer {
                     },
                 },
             },
+            gtk::Box {
+                set_orientation: gtk::Orientation::Vertical,
+                set_spacing: 2,
+                add_css_class: "mixer-strip",
+                add_css_class: "mixer-output",
+                set_tooltip_text: Some("Mezcla del programa: lo que se transmite"),
+
+                gtk::Label {
+                    set_label: "Salida",
+                    set_xalign: 0.0,
+                },
+                #[local_ref]
+                program_meter -> gtk::DrawingArea {},
+            },
         }
     }
 
@@ -82,14 +106,26 @@ impl SimpleComponent for Mixer {
             link,
             strips,
             keys: Vec::new(),
+            meters: HashMap::new(),
+            program: Meter::new(),
         };
         let column = model.strips.widget();
+        let program_meter = model.program.widget();
         let widgets = view_output!();
         ComponentParts { model, widgets }
     }
 
     fn update(&mut self, msg: MixerMsg, _: ComponentSender<Self>) {
-        let MixerMsg::Snapshot(s) = msg;
+        let s = match msg {
+            MixerMsg::Snapshot(s) => s,
+            MixerMsg::Levels(l) => {
+                self.program.set(l.program.as_ref(), 0.0, false);
+                for (id, (meter, gain, dimmed)) in &self.meters {
+                    meter.set(l.source(id), *gain, *dimmed);
+                }
+                return;
+            }
+        };
         let items: Vec<_> = s
             .program_scene()
             .map(|sc| {
@@ -107,8 +143,11 @@ impl SimpleComponent for Mixer {
         let mut strips = self.strips.guard();
         if keys != self.keys {
             strips.clear();
+            self.meters.clear();
             for (id, name) in &keys {
-                strips.push_back((self.link.clone(), id.clone(), name.clone()));
+                let meter = Meter::new();
+                self.meters.insert(id.clone(), (meter.clone(), 0.0, false));
+                strips.push_back((self.link.clone(), id.clone(), name.clone(), meter));
             }
             self.keys = keys;
         }
@@ -117,6 +156,10 @@ impl SimpleComponent for Mixer {
                 st.volume_db = src.volume_db;
                 st.muted = src.muted;
                 st.in_scene = item.visible;
+            }
+            if let Some(m) = self.meters.get_mut(&src.id) {
+                m.1 = src.volume_db;
+                m.2 = src.muted || !item.visible;
             }
         }
     }
@@ -136,11 +179,12 @@ pub struct Strip {
     muted: bool,
     /// Visible en la escena; una fuente oculta sigue sonando y se muestra atenuada.
     in_scene: bool,
+    meter: Meter,
 }
 
 #[relm4::factory(pub)]
 impl FactoryComponent for Strip {
-    type Init = (Rc<CoreLink>, Id, String);
+    type Init = (Rc<CoreLink>, Id, String, Meter);
     type Input = StripMsg;
     type Output = ();
     type CommandOutput = ();
@@ -179,6 +223,7 @@ impl FactoryComponent for Strip {
                     set_label: &db(self.volume_db),
                 },
             },
+            append: self.meter.widget(),
             gtk::Box {
                 set_spacing: 4,
 
@@ -216,7 +261,7 @@ impl FactoryComponent for Strip {
     }
 
     fn init_model(
-        (link, id, name): (Rc<CoreLink>, Id, String),
+        (link, id, name, meter): (Rc<CoreLink>, Id, String, Meter),
         _: &DynamicIndex,
         _: FactorySender<Self>,
     ) -> Self {
@@ -227,6 +272,7 @@ impl FactoryComponent for Strip {
             volume_db: 0.0,
             muted: false,
             in_scene: true,
+            meter,
         }
     }
 

@@ -12,7 +12,7 @@ use tomate_protocol::engine::SourceSpec;
 
 use crate::ctx::log;
 use crate::probe::PREMULTIPLIED_ALPHA;
-use crate::production::{Production, SourceOwners};
+use crate::production::{Production, SourceOwners, make_level};
 use crate::scene::Layout;
 
 /// Estado del `appsrc` de una fuente en `P`.
@@ -223,6 +223,8 @@ impl Link {
         if !self.video {
             chain.push(make("audioconvert", &format!("{}-conv", self.prefix))?);
             chain.push(make("audioresample", &format!("{}-res", self.prefix))?);
+            // Mide ya en el formato del mezclador y antes del volumen de su pad (antes del fader).
+            chain.push(make_level(&format!("{}-nivel", self.prefix))?);
         }
         let all: Vec<&gst::Element> = std::iter::once(&head).chain(chain.iter()).collect();
         self.prod

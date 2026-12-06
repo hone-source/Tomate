@@ -4,6 +4,7 @@
 
 mod core_link;
 mod labels;
+mod meter;
 mod panels;
 mod preview;
 mod settings;

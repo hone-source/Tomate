@@ -9,13 +9,18 @@ use std::time::{Duration, Instant};
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
-use tomate_protocol::engine::{AudioEncoding, CanvasSpec, Id, Rev, VideoEncoding, VideoPath};
+use tomate_protocol::engine::{
+    AudioEncoding, CanvasSpec, Id, LEVEL_INTERVAL_MS, Rev, VideoEncoding, VideoPath,
+};
 
 use crate::ctx::{Ctx, Event, bus_error, log};
 
+mod levels;
 pub(crate) mod preview;
 mod router;
 
+pub(crate) use self::levels::make_level;
+use self::levels::{LevelBus, PROGRAM_LEVEL};
 pub(crate) use self::router::Router;
 
 /// Formato del mezclador y de todas las fuentes de audio.
@@ -42,6 +47,8 @@ pub(crate) struct Production {
     pub owners: SourceOwners,
     /// Rama de vista previa y su (ancho, alto, fps).
     preview: Option<((u32, u32, u32), Branch)>,
+    /// Niveles de audio pendientes de enviar; su hilo termina al soltarlo.
+    _levels: Arc<LevelBus>,
 }
 
 /// Nombre del bin de la rama de vista previa: sus errores no tumban `P`.
@@ -87,9 +94,13 @@ impl Production {
                    video/x-raw,format=AYUV,width={w},height={h},framerate={fps}/1 ! comp."
             ),
         };
+        // El `level` de la mezcla mide lo que llega a los encoders, tras el volumen de cada fuente.
+        let interval = LEVEL_INTERVAL_MS * 1_000_000;
         let desc = format!(
             "{video} \
-             audiomixer name=amix ! {AUDIO_CAPS} ! tee name=at allow-not-linked=true \
+             audiomixer name=amix ! {AUDIO_CAPS} ! \
+               level name={PROGRAM_LEVEL} interval={interval} post-messages=true ! \
+               tee name=at allow-not-linked=true \
              audiotestsrc is-live=true wave=silence ! {AUDIO_CAPS} ! amix."
         );
         let pipeline = gst::parse::launch(&desc)
@@ -100,7 +111,12 @@ impl Production {
         let c = ctx.clone();
         let owners: SourceOwners = Arc::default();
         let o = owners.clone();
+        let levels = LevelBus::start(ctx.clone(), generation);
+        let lv = Arc::downgrade(&levels);
         pipeline.bus().unwrap().set_sync_handler(move |_, msg| {
+            if LevelBus::on_message(&lv, msg, &o) {
+                return gst::BusSyncReply::Drop;
+            }
             if let Some(reason) = bus_error(msg) {
                 // La vista previa es lo primero que se sacrifica: su fallo solo la retira a ella.
                 if msg.src().is_some_and(in_preview) {
@@ -154,6 +170,7 @@ impl Production {
             router: Arc::new(Router::default()),
             owners,
             preview: None,
+            _levels: levels,
         })
     }
 

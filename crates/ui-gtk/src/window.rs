@@ -14,7 +14,7 @@ use tomate_core::{PreviewImage, PreviewSink};
 use crate::core_link::CoreLink;
 use crate::labels;
 use crate::panels::destinations::{Destinations, DestinationsOut};
-use crate::panels::mixer::Mixer;
+use crate::panels::mixer::{Mixer, MixerMsg};
 use crate::panels::scenes::Scenes;
 use crate::panels::sources::Sources;
 use crate::preview::{Preview, PreviewInit};
@@ -40,7 +40,7 @@ struct Parts {
     _preview: Controller<Preview>,
     _scenes: Controller<Scenes>,
     _sources: Controller<Sources>,
-    _mixer: Controller<Mixer>,
+    mixer: Controller<Mixer>,
     _destinations: Controller<Destinations>,
 }
 
@@ -48,7 +48,7 @@ pub struct App {
     link: Option<Rc<CoreLink>>,
     snapshot: Option<Arc<Snapshot>>,
     _toasts: Controller<Toasts>,
-    _parts: Option<Parts>,
+    parts: Option<Parts>,
     settings: Option<Controller<Settings>>,
 }
 
@@ -110,7 +110,7 @@ impl Component for App {
                     link: None,
                     snapshot: None,
                     _toasts: toasts,
-                    _parts: None,
+                    parts: None,
                     settings: None,
                 };
                 return ComponentParts { model, widgets };
@@ -131,7 +131,7 @@ impl Component for App {
                 .detach(),
             _scenes: Scenes::builder().launch(link.clone()).detach(),
             _sources: Sources::builder().launch(link.clone()).detach(),
-            _mixer: Mixer::builder().launch(link.clone()).detach(),
+            mixer: Mixer::builder().launch(link.clone()).detach(),
             _destinations: Destinations::builder().launch(link.clone()).forward(
                 sender.input_sender(),
                 |out| match out {
@@ -150,7 +150,7 @@ impl Component for App {
             .build();
         docks.append(parts._scenes.widget());
         docks.append(parts._sources.widget());
-        docks.append(parts._mixer.widget());
+        docks.append(parts.mixer.widget());
         docks.append(parts._destinations.widget());
         // Los paneles conservan su altura; la vista previa se queda con el resto.
         docks.set_size_request(-1, 280);
@@ -199,7 +199,7 @@ impl Component for App {
             link: Some(link),
             snapshot: None,
             _toasts: toasts,
-            _parts: Some(parts),
+            parts: Some(parts),
             settings: None,
         };
         ComponentParts { model, widgets }
@@ -212,6 +212,11 @@ impl Component for App {
         match msg {
             AppMsg::Core(CoreEvent::Snapshot(s)) => link.adopt(s, false),
             AppMsg::Core(CoreEvent::Notice(text)) => link.toast(text),
+            AppMsg::Core(CoreEvent::Levels(l)) => {
+                if let Some(parts) = &self.parts {
+                    parts.mixer.emit(MixerMsg::Levels(l));
+                }
+            }
             AppMsg::Snapshot(s) => self.snapshot = Some(s),
             AppMsg::Tick => {}
             AppMsg::GoLive => {
