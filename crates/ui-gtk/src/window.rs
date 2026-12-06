@@ -140,6 +140,18 @@ impl Component for App {
             ),
         };
 
+        // Columna izquierda a toda la altura: escenas arriba y fuentes debajo, a partes iguales.
+        let left = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(4)
+            .homogeneous(true)
+            .margin_start(4)
+            .margin_top(4)
+            .margin_bottom(4)
+            .build();
+        left.append(parts._scenes.widget());
+        left.append(parts._sources.widget());
+
         let docks = gtk::Box::builder()
             .orientation(gtk::Orientation::Horizontal)
             .spacing(4)
@@ -148,20 +160,28 @@ impl Component for App {
             .margin_top(4)
             .margin_bottom(4)
             .build();
-        docks.append(parts._scenes.widget());
-        docks.append(parts._sources.widget());
         docks.append(parts.mixer.widget());
         docks.append(parts._destinations.widget());
-        // Los paneles conservan su altura; la vista previa se queda con el resto.
+        // Mezclador y destinos conservan su altura; la vista previa se queda con el resto.
         docks.set_size_request(-1, 280);
 
-        let paned = gtk::Paned::builder()
+        let right = gtk::Paned::builder()
             .orientation(gtk::Orientation::Vertical)
             .start_child(parts._preview.widget())
             .end_child(&docks)
             .shrink_start_child(false)
             .shrink_end_child(false)
             .resize_end_child(false)
+            .build();
+
+        // La columna conserva su ancho; la vista previa se queda con el que sobra.
+        let paned = gtk::Paned::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .start_child(&left)
+            .end_child(&right)
+            .resize_start_child(false)
+            .shrink_start_child(false)
+            .shrink_end_child(false)
             .vexpand(true)
             .build();
 
