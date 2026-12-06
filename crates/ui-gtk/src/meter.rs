@@ -1,4 +1,4 @@
-//! Medidor de nivel de audio al estilo de OBS: una fila por canal de −60 a 0 dBFS con zonas verde,
+//! Medidor de nivel de audio: una fila por canal de −60 a 0 dBFS con zonas verde,
 //! amarilla y roja; el RMS en tono vivo, el pico en tono medio y una marca de pico retenido. Los
 //! valores suben al instante y caen a ritmo fijo; sin datos durante medio segundo (fuente inactiva,
 //! motor reiniciándose) el medidor queda vacío.

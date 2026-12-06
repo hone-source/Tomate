@@ -411,7 +411,7 @@ pub struct ProfileGroup {
     link: Rc<CoreLink>,
     profile: Profile,
     resolution: u32,
-    /// Lo usa un destino que transmite: no se toca (regla 8, como en OBS).
+    /// Lo usa un destino que transmite: no se toca (regla 8).
     locked: bool,
 }
 
@@ -604,7 +604,7 @@ pub struct DestGroup {
     profile_names: Vec<String>,
     profile: u32,
     has_key: bool,
-    /// Transmitiendo: servidor y perfil no se tocan (regla 8, como en OBS).
+    /// Transmitiendo: servidor y perfil no se tocan (regla 8).
     enabled: bool,
 }
 
