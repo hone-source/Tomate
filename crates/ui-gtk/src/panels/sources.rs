@@ -375,7 +375,7 @@ fn fill_add_menu(link: &Rc<CoreLink>, sender: &ComponentSender<Sources>, popover
         SourceKind::Screen,
         SourceKind::Microphone,
         SourceKind::Browser {
-            url: "https://example.com/widget".into(),
+            url: "https://x.com/Unperson01".into(),
             width: 800,
             height: 600,
         },
