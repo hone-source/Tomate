@@ -14,13 +14,19 @@ impl Document {
         Ok(None)
     }
 
-    pub fn add_scene(&mut self) -> Outcome {
+    pub fn add_scene(&mut self, name: &str) -> Outcome {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("El nombre no puede estar vacío".into());
+        }
         let c = &mut self.collection;
-        let name = unique_name("Escena", c.scenes.iter().map(|s| s.name.as_str()));
+        if c.scenes.iter().any(|s| s.name == name) {
+            return Err(format!("Ya hay una escena llamada «{name}»"));
+        }
         let id = new_id("escena", c.scenes.iter().map(|s| s.id.as_str()));
         c.scenes.push(SceneDoc {
             id,
-            name,
+            name: name.to_string(),
             items: Vec::new(),
         });
         Ok(None)

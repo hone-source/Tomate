@@ -225,7 +225,10 @@ pub enum Command {
     SetProgram(Id),
     /// La UI muestra (o deja de mostrar) la vista previa. No se persiste.
     SetPreview(bool),
-    AddScene,
+    /// Crea una escena vacía con ese nombre, que no puede estar vacío ni repetido.
+    AddScene {
+        name: String,
+    },
     RemoveScene(Id),
     /// Crea una fuente global nueva y la añade a la escena. Una pantalla abre antes el diálogo
     /// del portal: la fuente aparece cuando el usuario la elige (o un aviso si cancela).

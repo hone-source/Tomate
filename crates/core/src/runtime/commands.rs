@@ -27,7 +27,7 @@ impl Core {
                 }
                 Ok(None)
             }
-            Command::AddScene => self.edit(|d| d.add_scene()),
+            Command::AddScene { name } => self.edit(|d| d.add_scene(&name)),
             Command::RemoveScene(id) => self.edit(|d| d.remove_scene(&id)).map(|_| None),
             Command::AddSource { scene, kind } => {
                 if !self.doc.collection.scenes.iter().any(|s| s.id == scene) {
