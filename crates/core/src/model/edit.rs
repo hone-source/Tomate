@@ -63,6 +63,32 @@ impl Document {
         Ok(name.to_string())
     }
 
+    /// Valida el nombre de una fuente: no vacío ni repetido en otra fuente (`own` es la que se
+    /// renombra). Devuelve el nombre recortado.
+    pub(crate) fn source_name(&self, own: Option<&str>, name: &str) -> Result<String, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("El nombre no puede estar vacío".into());
+        }
+        if self
+            .collection
+            .sources
+            .iter()
+            .any(|s| Some(s.id.as_str()) != own && s.name == name)
+        {
+            return Err(format!("Ya hay una fuente llamada «{name}»"));
+        }
+        Ok(name.to_string())
+    }
+
+    /// `name`, o `name 2`, `name 3`… si otra fuente ya se llama así.
+    pub(crate) fn free_source_name(&self, name: &str) -> String {
+        unique_name(
+            name.trim(),
+            self.collection.sources.iter().map(|s| s.name.as_str()),
+        )
+    }
+
     /// Quita una escena. Devuelve las fuentes que se quedan sin escena y desaparecen.
     pub fn remove_scene(&mut self, id: &str) -> Result<Vec<SourceDoc>, String> {
         if self.collection.scenes.len() <= 1 {
@@ -80,11 +106,16 @@ impl Document {
     // ───────────────────────── Fuentes ─────────────────────────
 
     /// Crea una fuente global y la añade a la escena. Devuelve su id.
-    pub fn add_source(&mut self, scene: &str, kind: SourceKindDoc) -> Result<Id, String> {
+    /// Crea una fuente global con el nombre dado y la añade a la escena.
+    pub fn add_source(
+        &mut self,
+        scene: &str,
+        kind: SourceKindDoc,
+        name: &str,
+    ) -> Result<Id, String> {
         self.scene_mut(scene)?;
+        let name = self.source_name(None, name)?;
         let c = &mut self.collection;
-        let label = default_name(&kind);
-        let name = unique_name(&label, c.sources.iter().map(|s| s.name.as_str()));
         let id = new_id("fuente", c.sources.iter().map(|s| s.id.as_str()));
         let rect = default_rect(&kind);
         c.sources.push(SourceDoc {
@@ -152,18 +183,7 @@ impl Document {
         activity: Activity,
         kind: &SourceKind,
     ) -> Outcome {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err("El nombre no puede estar vacío".into());
-        }
-        if self
-            .collection
-            .sources
-            .iter()
-            .any(|s| s.id != id && s.name == name)
-        {
-            return Err(format!("Ya hay una fuente llamada «{name}»"));
-        }
+        let name = self.source_name(Some(id), name)?;
         let src = self.source_mut(id)?;
         src.kind = match (&src.kind, kind) {
             (SourceKindDoc::Screen { .. }, SourceKind::Screen) => src.kind.clone(),
@@ -190,7 +210,7 @@ impl Document {
             }
             _ => return Err("No se puede cambiar el tipo de una fuente".into()),
         };
-        src.name = name.to_string();
+        src.name = name;
         src.activity = activity;
         Ok(None)
     }
@@ -294,13 +314,18 @@ impl Document {
 }
 
 /// Nombre de partida de una fuente nueva.
-fn default_name(kind: &SourceKindDoc) -> String {
-    match kind {
-        SourceKindDoc::Screen { .. } => "Pantalla".into(),
-        SourceKindDoc::Microphone => "Micrófono".into(),
-        SourceKindDoc::AppAudio { name, .. } => format!("Audio de {name}"),
-        SourceKindDoc::Browser { .. } => "Navegador".into(),
-    }
+/// Nombre que se propone para una fuente nueva: el de su tipo, sin repetir uno de `existing`.
+pub(crate) fn suggest_source_name<'a>(
+    kind: &SourceKind,
+    existing: impl Iterator<Item = &'a str> + Clone,
+) -> String {
+    let base = match kind {
+        SourceKind::Screen => "Pantalla".into(),
+        SourceKind::Microphone => "Micrófono".into(),
+        SourceKind::AppAudio(app) => format!("Audio de {}", app.name),
+        SourceKind::Browser { .. } => "Navegador".into(),
+    };
+    unique_name(&base, existing)
 }
 
 fn default_rect(kind: &SourceKindDoc) -> Option<Rect> {

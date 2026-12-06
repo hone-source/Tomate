@@ -45,6 +45,11 @@ impl Snapshot {
         self.sources.iter().find(|s| s.id == id)
     }
 
+    /// Nombre que se propone para una fuente nueva de ese tipo, sin repetir ninguno.
+    pub fn suggest_source_name(&self, kind: &SourceKind) -> String {
+        crate::model::suggest_source_name(kind, self.sources.iter().map(|s| s.name.as_str()))
+    }
+
     pub fn program_scene(&self) -> Option<&Scene> {
         self.scenes.iter().find(|s| s.id == self.program)
     }
@@ -245,6 +250,7 @@ pub enum Command {
     AddSource {
         scene: Id,
         kind: SourceKind,
+        name: String,
     },
     /// Añade a la escena una fuente que ya existe (regla 14).
     AddExisting {

@@ -151,7 +151,7 @@ enum Input {
 
 enum ScreenTarget {
     /// Fuente nueva: se crea en la escena si el usuario elige una pantalla.
-    New { scene: Id },
+    New { scene: Id, name: String },
     /// Fuente que ya existe (arranque o «Elegir…»).
     Existing { source: Id },
 }
