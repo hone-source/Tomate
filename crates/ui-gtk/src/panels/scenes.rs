@@ -1,6 +1,7 @@
 //! Panel de escenas. Sin modo estudio: elegir una escena la pone en programa. Por ahora el cambio
 //! es siempre un corte: el motor aún no hace transiciones. El «+» pide el nombre de la escena en
-//! un diálogo antes de crearla.
+//! un diálogo antes de crearla; el mismo diálogo sirve para renombrar la escena en programa, que
+//! también se puede subir o bajar en la lista.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -20,8 +21,14 @@ pub enum ScenesMsg {
     Selected(Option<usize>),
     /// Abre el diálogo que pide el nombre de la escena nueva.
     Add,
-    NewSceneClosed,
+    /// Abre el diálogo para renombrar la escena en programa.
+    Rename,
+    DialogClosed,
     Remove,
+    /// Sube (hacia el principio de la lista) o baja la escena en programa.
+    Move {
+        up: bool,
+    },
 }
 
 pub struct Scenes {
@@ -30,7 +37,10 @@ pub struct Scenes {
     /// (id, nombre) de las filas actuales: si cambia, se reconstruyen.
     keys: Vec<(Id, String)>,
     removable: bool,
-    new_scene: Option<Controller<NewScene>>,
+    /// La escena en programa puede subir o bajar.
+    can_up: bool,
+    can_down: bool,
+    dialog: Option<Controller<SceneName>>,
 }
 
 #[relm4::component(pub)]
@@ -80,6 +90,28 @@ impl Component for Scenes {
                     set_sensitive: model.removable,
                     connect_clicked => ScenesMsg::Remove,
                 },
+                gtk::Button {
+                    set_icon_name: "document-edit-symbolic",
+                    set_tooltip_text: Some("Renombrar la escena en programa"),
+                    add_css_class: "flat",
+                    connect_clicked => ScenesMsg::Rename,
+                },
+                gtk::Button {
+                    set_icon_name: "go-up-symbolic",
+                    set_tooltip_text: Some("Subir"),
+                    add_css_class: "flat",
+                    #[watch]
+                    set_sensitive: model.can_up,
+                    connect_clicked => ScenesMsg::Move { up: true },
+                },
+                gtk::Button {
+                    set_icon_name: "go-down-symbolic",
+                    set_tooltip_text: Some("Bajar"),
+                    add_css_class: "flat",
+                    #[watch]
+                    set_sensitive: model.can_down,
+                    connect_clicked => ScenesMsg::Move { up: false },
+                },
             },
         }
     }
@@ -98,7 +130,9 @@ impl Component for Scenes {
             rows,
             keys: Vec::new(),
             removable: false,
-            new_scene: None,
+            can_up: false,
+            can_down: false,
+            dialog: None,
         };
         let list = model.rows.widget();
         let widgets = view_output!();
@@ -119,32 +153,55 @@ impl Component for Scenes {
                 }
             }
             ScenesMsg::Selected(None) => {}
-            ScenesMsg::Add => {
-                if let Some(dialog) = &self.new_scene {
-                    dialog.widget().present();
-                    return;
+            ScenesMsg::Add => self.open_dialog(SceneNameMode::New, &sender, root),
+            ScenesMsg::Rename => {
+                let s = self.link.snapshot();
+                if let Some(sc) = s.scenes.iter().find(|sc| sc.id == s.program) {
+                    let mode = SceneNameMode::Rename {
+                        id: sc.id.clone(),
+                        name: sc.name.clone(),
+                    };
+                    self.open_dialog(mode, &sender, root);
                 }
-                let Some(parent) = root.root().and_downcast::<gtk::Window>() else {
-                    return;
-                };
-                let dialog = NewScene::builder()
-                    .launch(NewSceneInit {
-                        link: self.link.clone(),
-                        parent,
-                    })
-                    .forward(sender.input_sender(), |_| ScenesMsg::NewSceneClosed);
-                self.new_scene = Some(dialog);
             }
-            ScenesMsg::NewSceneClosed => self.new_scene = None,
+            ScenesMsg::DialogClosed => self.dialog = None,
             ScenesMsg::Remove => {
                 let program = self.link.snapshot().program.clone();
                 self.link.send(Command::RemoveScene(program));
+            }
+            ScenesMsg::Move { up } => {
+                let id = self.link.snapshot().program.clone();
+                self.link.send(Command::MoveScene { id, up });
             }
         }
     }
 }
 
 impl Scenes {
+    /// Abre el diálogo del nombre, salvo que ya haya uno abierto: entonces lo trae al frente.
+    fn open_dialog(
+        &mut self,
+        mode: SceneNameMode,
+        sender: &ComponentSender<Self>,
+        root: &gtk::Box,
+    ) {
+        if let Some(dialog) = &self.dialog {
+            dialog.widget().present();
+            return;
+        }
+        let Some(parent) = root.root().and_downcast::<gtk::Window>() else {
+            return;
+        };
+        let dialog = SceneName::builder()
+            .launch(SceneNameInit {
+                link: self.link.clone(),
+                parent,
+                mode,
+            })
+            .forward(sender.input_sender(), |_| ScenesMsg::DialogClosed);
+        self.dialog = Some(dialog);
+    }
+
     fn sync(&mut self, s: &Snapshot) {
         let keys: Vec<(Id, String)> = s
             .scenes
@@ -169,75 +226,95 @@ impl Scenes {
             }
         }
         let list = self.rows.widget();
-        if let Some(i) = s.scenes.iter().position(|sc| sc.id == s.program)
+        let program = s.scenes.iter().position(|sc| sc.id == s.program);
+        if let Some(i) = program
             && let Some(row) = list.row_at_index(i as i32)
             && !row.is_selected()
         {
             list.select_row(Some(&row));
         }
         self.removable = s.scenes.len() > 1;
+        self.can_up = program.is_some_and(|i| i > 0);
+        self.can_down = program.is_some_and(|i| i + 1 < s.scenes.len());
     }
 }
 
-pub struct NewSceneInit {
+pub struct SceneNameInit {
     pub link: Rc<CoreLink>,
     pub parent: gtk::Window,
+    pub mode: SceneNameMode,
+}
+
+/// Qué hace el diálogo del nombre: crear una escena o renombrar una existente.
+#[derive(Debug)]
+pub enum SceneNameMode {
+    New,
+    Rename { id: Id, name: String },
 }
 
 #[derive(Debug)]
-pub enum NewSceneMsg {
-    Add,
+pub enum SceneNameMsg {
+    Accept,
     Cancel,
 }
 
 #[derive(Debug)]
-pub enum NewSceneOut {
+pub enum SceneNameOut {
     Closed,
 }
 
-/// Diálogo modal que pide el nombre de una escena nueva. La escena solo se crea al pulsar
-/// «Añadir»; si el núcleo rechaza el nombre, el aviso sale como toast y el diálogo sigue abierto.
-pub struct NewScene {
+/// Diálogo modal que pide el nombre de una escena, nueva o existente. El cambio solo se aplica al
+/// pulsar el botón principal; si el núcleo rechaza el nombre, el aviso sale como toast y el
+/// diálogo sigue abierto.
+pub struct SceneName {
     link: Rc<CoreLink>,
+    mode: SceneNameMode,
     name: gtk::Entry,
 }
 
-impl Component for NewScene {
+impl Component for SceneName {
     type CommandOutput = ();
-    type Input = NewSceneMsg;
-    type Output = NewSceneOut;
-    type Init = NewSceneInit;
+    type Input = SceneNameMsg;
+    type Output = SceneNameOut;
+    type Init = SceneNameInit;
     type Root = gtk::Window;
     type Widgets = ();
 
     fn init_root() -> Self::Root {
         gtk::Window::builder()
             .modal(true)
-            .title("Escena nueva")
             .default_width(360)
             .resizable(false)
             .build()
     }
 
     fn init(
-        init: NewSceneInit,
+        init: SceneNameInit,
         root: Self::Root,
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
-        let NewSceneInit { link, parent } = init;
+        let SceneNameInit { link, parent, mode } = init;
         root.set_transient_for(Some(&parent));
         root.connect_close_request({
             let sender = sender.clone();
             move |_| {
-                let _ = sender.output(NewSceneOut::Closed);
+                let _ = sender.output(SceneNameOut::Closed);
                 glib::Propagation::Proceed
             }
         });
+        let (title, current, accept_label) = match &mode {
+            SceneNameMode::New => ("Escena nueva".to_string(), "", "Añadir"),
+            SceneNameMode::Rename { name, .. } => {
+                (format!("Renombrar «{name}»"), name.as_str(), "Renombrar")
+            }
+        };
+        root.set_title(Some(&title));
 
         let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
         content.add_css_class("dialog-content");
         let grid = form();
         let name = gtk::Entry::builder()
+            .text(current)
             .placeholder_text("Nombre de la escena")
             .activates_default(true)
             .hexpand(true)
@@ -249,45 +326,53 @@ impl Component for NewScene {
         buttons.set_halign(gtk::Align::End);
         buttons.set_margin_top(6);
         let cancel = gtk::Button::with_label("Cancelar");
-        let add = gtk::Button::with_label("Añadir");
-        add.add_css_class("suggested-action");
-        add.set_sensitive(false);
+        let accept = gtk::Button::with_label(accept_label);
+        accept.add_css_class("suggested-action");
+        accept.set_sensitive(!current.trim().is_empty());
         name.connect_changed({
-            let add = add.clone();
-            move |e| add.set_sensitive(!e.text().trim().is_empty())
+            let accept = accept.clone();
+            move |e| accept.set_sensitive(!e.text().trim().is_empty())
         });
         cancel.connect_clicked({
             let sender = sender.clone();
-            move |_| sender.input(NewSceneMsg::Cancel)
+            move |_| sender.input(SceneNameMsg::Cancel)
         });
-        add.connect_clicked({
+        accept.connect_clicked({
             let sender = sender.clone();
-            move |_| sender.input(NewSceneMsg::Add)
+            move |_| sender.input(SceneNameMsg::Accept)
         });
         buttons.append(&cancel);
-        buttons.append(&add);
+        buttons.append(&accept);
         content.append(&buttons);
         root.set_child(Some(&content));
-        root.set_default_widget(Some(&add));
+        root.set_default_widget(Some(&accept));
         root.present();
+        // Al renombrar, el nombre actual queda seleccionado: escribir lo reemplaza.
         name.grab_focus();
 
-        let model = NewScene { link, name };
+        let model = SceneName { link, mode, name };
         ComponentParts { model, widgets: () }
     }
 
-    fn update(&mut self, msg: NewSceneMsg, _: ComponentSender<Self>, root: &Self::Root) {
+    fn update(&mut self, msg: SceneNameMsg, _: ComponentSender<Self>, root: &Self::Root) {
         match msg {
-            NewSceneMsg::Add => {
+            SceneNameMsg::Accept => {
                 let name = self.name.text().trim().to_string();
                 if name.is_empty() {
                     return;
                 }
-                if self.link.send(Command::AddScene { name }) {
+                let cmd = match &self.mode {
+                    SceneNameMode::New => Command::AddScene { name },
+                    SceneNameMode::Rename { id, .. } => Command::RenameScene {
+                        id: id.clone(),
+                        name,
+                    },
+                };
+                if self.link.send(cmd) {
                     root.close();
                 }
             }
-            NewSceneMsg::Cancel => root.close(),
+            SceneNameMsg::Cancel => root.close(),
         }
     }
 }

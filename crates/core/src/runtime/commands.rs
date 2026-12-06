@@ -29,6 +29,8 @@ impl Core {
             }
             Command::AddScene { name } => self.edit(|d| d.add_scene(&name)),
             Command::RemoveScene(id) => self.edit(|d| d.remove_scene(&id)).map(|_| None),
+            Command::RenameScene { id, name } => self.edit(|d| d.rename_scene(&id, &name)),
+            Command::MoveScene { id, up } => self.edit(|d| d.move_scene(&id, up)),
             Command::AddSource { scene, kind } => {
                 if !self.doc.collection.scenes.iter().any(|s| s.id == scene) {
                     return Err("Escena desconocida".into());

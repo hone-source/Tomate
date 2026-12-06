@@ -230,6 +230,16 @@ pub enum Command {
         name: String,
     },
     RemoveScene(Id),
+    /// Cambia el nombre de una escena, con la misma validación que `AddScene`.
+    RenameScene {
+        id: Id,
+        name: String,
+    },
+    /// Sube (hacia el principio de la lista) o baja una escena.
+    MoveScene {
+        id: Id,
+        up: bool,
+    },
     /// Crea una fuente global nueva y la añade a la escena. Una pantalla abre antes el diálogo
     /// del portal: la fuente aparece cuando el usuario la elige (o un aviso si cancela).
     AddSource {

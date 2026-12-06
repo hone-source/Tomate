@@ -15,21 +15,52 @@ impl Document {
     }
 
     pub fn add_scene(&mut self, name: &str) -> Outcome {
+        let name = self.scene_name(None, name)?;
+        let c = &mut self.collection;
+        let id = new_id("escena", c.scenes.iter().map(|s| s.id.as_str()));
+        c.scenes.push(SceneDoc {
+            id,
+            name,
+            items: Vec::new(),
+        });
+        Ok(None)
+    }
+
+    pub fn rename_scene(&mut self, id: &str, name: &str) -> Outcome {
+        let name = self.scene_name(Some(id), name)?;
+        self.scene_mut(id)?.name = name;
+        Ok(None)
+    }
+
+    /// Sube (hacia el principio de la lista) o baja una escena. En los extremos no hace nada.
+    pub fn move_scene(&mut self, id: &str, up: bool) -> Outcome {
+        self.scene_mut(id)?;
+        let scenes = &mut self.collection.scenes;
+        if let Some(i) = scenes.iter().position(|s| s.id == id) {
+            let j = if up { i.wrapping_sub(1) } else { i + 1 };
+            if j < scenes.len() {
+                scenes.swap(i, j);
+            }
+        }
+        Ok(None)
+    }
+
+    /// Valida el nombre de una escena: no vacío ni repetido en otra escena (`own` es la que se
+    /// renombra, que puede quedarse con el suyo). Devuelve el nombre recortado.
+    fn scene_name(&self, own: Option<&str>, name: &str) -> Result<String, String> {
         let name = name.trim();
         if name.is_empty() {
             return Err("El nombre no puede estar vacío".into());
         }
-        let c = &mut self.collection;
-        if c.scenes.iter().any(|s| s.name == name) {
+        if self
+            .collection
+            .scenes
+            .iter()
+            .any(|s| Some(s.id.as_str()) != own && s.name == name)
+        {
             return Err(format!("Ya hay una escena llamada «{name}»"));
         }
-        let id = new_id("escena", c.scenes.iter().map(|s| s.id.as_str()));
-        c.scenes.push(SceneDoc {
-            id,
-            name: name.to_string(),
-            items: Vec::new(),
-        });
-        Ok(None)
+        Ok(name.to_string())
     }
 
     /// Quita una escena. Devuelve las fuentes que se quedan sin escena y desaparecen.
