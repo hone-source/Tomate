@@ -31,13 +31,15 @@ impl Core {
             Command::RemoveScene(id) => self.edit(|d| d.remove_scene(&id)).map(|_| None),
             Command::RenameScene { id, name } => self.edit(|d| d.rename_scene(&id, &name)),
             Command::MoveScene { id, up } => self.edit(|d| d.move_scene(&id, up)),
-            Command::AddSource { scene, kind } => {
+            Command::AddSource { scene, kind, name } => {
                 if !self.doc.collection.scenes.iter().any(|s| s.id == scene) {
                     return Err("Escena desconocida".into());
                 }
+                // Se valida antes de abrir el portal, para no pedir una pantalla en balde.
+                let name = self.doc.source_name(None, &name)?;
                 let kind = match kind {
                     SourceKind::Screen => {
-                        self.open_screen(ScreenTarget::New { scene }, None);
+                        self.open_screen(ScreenTarget::New { scene, name }, None);
                         return Ok(None);
                     }
                     SourceKind::Microphone => SourceKindDoc::Microphone,
@@ -54,7 +56,8 @@ impl Core {
                         SourceKindDoc::Browser { url, width, height }
                     }
                 };
-                self.edit(|d| d.add_source(&scene, kind)).map(|_| None)
+                self.edit(|d| d.add_source(&scene, kind, &name))
+                    .map(|_| None)
             }
             Command::AddExisting { scene, source } => {
                 self.edit(|d| d.add_existing(&scene, &source))

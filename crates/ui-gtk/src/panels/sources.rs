@@ -1,5 +1,5 @@
 //! Fuentes de la escena en programa. Las fuentes son globales: una misma fuente puede estar en
-//! varias escenas (regla 14) y el menú «+» permite añadir una que ya existe.
+//! varias escenas (regla 14) y la ventana del botón «+» permite añadir una que ya existe.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,8 +7,9 @@ use std::sync::Arc;
 use gtk::prelude::*;
 use relm4::factory::FactoryVecDeque;
 use relm4::prelude::*;
-use tomate_core::client::{Activity, Command, Id, Snapshot, Source, SourceKind};
+use tomate_core::client::{Activity, Command, Id, Snapshot, Source};
 
+use super::add_source::{AddSource, AddSourceInit, AddSourceOut};
 use super::properties::{Properties, PropertiesInit};
 use crate::core_link::CoreLink;
 use crate::labels;
@@ -21,6 +22,9 @@ pub enum SourcesMsg {
     Move {
         up: bool,
     },
+    /// Abre la ventana para añadir una fuente.
+    Add,
+    AddClosed,
     /// Abre las propiedades de una fuente.
     Properties(Id),
     PropertiesClosed,
@@ -34,6 +38,7 @@ pub struct Sources {
     /// Escena en programa: la que se edita.
     scene: Id,
     selected: Option<Id>,
+    add: Option<Controller<AddSource>>,
     properties: Option<Controller<Properties>>,
 }
 
@@ -70,11 +75,11 @@ impl Component for Sources {
             gtk::Box {
                 add_css_class: "dock-footer",
 
-                #[name = "add"]
-                gtk::MenuButton {
+                gtk::Button {
                     set_icon_name: "list-add-symbolic",
                     set_tooltip_text: Some("Añadir fuente"),
                     add_css_class: "flat",
+                    connect_clicked => SourcesMsg::Add,
                 },
                 gtk::Button {
                     set_icon_name: "list-remove-symbolic",
@@ -120,17 +125,11 @@ impl Component for Sources {
             keys: Vec::new(),
             scene: Id::new(),
             selected: None,
+            add: None,
             properties: None,
         };
         let list = model.rows.widget();
         let widgets = view_output!();
-
-        let popover = gtk::Popover::new();
-        widgets.add.set_popover(Some(&popover));
-        widgets.add.set_create_popup_func({
-            let (link, sender) = (link.clone(), sender.clone());
-            move |_| fill_add_menu(&link, &sender, &popover)
-        });
         link.subscribe(sender.input_sender(), SourcesMsg::Snapshot);
         ComponentParts { model, widgets }
     }
@@ -158,6 +157,22 @@ impl Component for Sources {
                     });
                 }
             }
+            SourcesMsg::Add => {
+                let Some(parent) = root.root().and_downcast::<gtk::Window>() else {
+                    return;
+                };
+                let add = AddSource::builder()
+                    .launch(AddSourceInit {
+                        link: self.link.clone(),
+                        parent,
+                    })
+                    .forward(sender.input_sender(), |out| match out {
+                        AddSourceOut::OpenProperties(id) => SourcesMsg::Properties(id),
+                        AddSourceOut::Closed => SourcesMsg::AddClosed,
+                    });
+                self.add = Some(add);
+            }
+            SourcesMsg::AddClosed => self.add = None,
             SourcesMsg::Properties(id) => {
                 let Some(parent) = root.root().and_downcast::<gtk::Window>() else {
                     return;
@@ -363,164 +378,4 @@ impl FactoryComponent for SourceRow {
             RowMsg::SetVisible(_) => {}
         }
     }
-}
-
-/// Rellena el menú «+»: tipos de fuente nueva y fuentes existentes que no están en la escena.
-fn fill_add_menu(link: &Rc<CoreLink>, sender: &ComponentSender<Sources>, popover: &gtk::Popover) {
-    let snap = link.snapshot();
-    let scene = snap.program.clone();
-    let menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    menu.append(&heading("Fuente nueva"));
-    let kinds = [
-        SourceKind::Screen,
-        SourceKind::Microphone,
-        SourceKind::Browser {
-            url: "https://x.com/Unperson01".into(),
-            width: 800,
-            height: 600,
-        },
-    ];
-    for kind in kinds {
-        let button = menu_button(labels::source_icon(&kind), labels::source_kind(&kind));
-        let (link, sender, popover, scene) =
-            (link.clone(), sender.clone(), popover.clone(), scene.clone());
-        button.connect_clicked(move |_| {
-            popover.popdown();
-            let is_browser = matches!(kind, SourceKind::Browser { .. });
-            let before = link.snapshot().sources.len();
-            if !link.send(Command::AddSource {
-                scene: scene.clone(),
-                kind: kind.clone(),
-            }) {
-                return;
-            }
-            // La pantalla aparece cuando se elige en el portal; la URL de una fuente web se pide
-            // justo después de crearla.
-            let snap = link.snapshot();
-            if is_browser
-                && snap.sources.len() > before
-                && let Some(new) = snap.sources.last()
-            {
-                let _ = sender
-                    .input_sender()
-                    .send(SourcesMsg::Properties(new.id.clone()));
-            }
-        });
-        menu.append(&button);
-    }
-    let app_audio = menu_button("audio-speakers-symbolic", "Audio de aplicación");
-    app_audio.connect_clicked({
-        let (link, sender, popover) = (link.clone(), sender.clone(), popover.clone());
-        move |_| fill_app_menu(&link, &sender, &popover)
-    });
-    menu.append(&app_audio);
-
-    let existing = existing_elsewhere(&snap, &scene);
-    if !existing.is_empty() {
-        menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        menu.append(&heading("Fuente existente"));
-        for (id, icon, name) in existing {
-            let button = menu_button(icon, &name);
-            let (link, popover, scene) = (link.clone(), popover.clone(), scene.clone());
-            button.connect_clicked(move |_| {
-                popover.popdown();
-                link.send(Command::AddExisting {
-                    scene: scene.clone(),
-                    source: id.clone(),
-                });
-            });
-            menu.append(&button);
-        }
-    }
-    popover.set_child(Some(&menu));
-}
-
-/// Segundo paso del menú «+»: las aplicaciones que reproducen audio ahora, según el motor.
-fn fill_app_menu(link: &Rc<CoreLink>, sender: &ComponentSender<Sources>, popover: &gtk::Popover) {
-    let snap = link.snapshot();
-    let scene = snap.program.clone();
-    let menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let back = menu_button("go-previous-symbolic", "Volver");
-    back.connect_clicked({
-        let (link, sender, popover) = (link.clone(), sender.clone(), popover.clone());
-        move |_| fill_add_menu(&link, &sender, &popover)
-    });
-    menu.append(&back);
-    menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    menu.append(&heading("Audio de aplicación"));
-    if snap.audio_apps.is_empty() {
-        let text = gtk::Label::builder()
-            .label(
-                "Ninguna aplicación está emitiendo audio. Reprodúcelo en ella y vuelve a abrir \
-                 este menú.",
-            )
-            .wrap(true)
-            .max_width_chars(32)
-            .xalign(0.0)
-            .margin_start(6)
-            .margin_end(6)
-            .margin_top(2)
-            .margin_bottom(2)
-            .build();
-        text.add_css_class("dim-label");
-        menu.append(&text);
-    }
-    for app in &snap.audio_apps {
-        let button = menu_button("audio-speakers-symbolic", &app.name);
-        if let Some(binary) = &app.binary {
-            button.set_tooltip_text(Some(binary));
-        }
-        let (link, popover, scene, app) =
-            (link.clone(), popover.clone(), scene.clone(), app.clone());
-        button.connect_clicked(move |_| {
-            popover.popdown();
-            link.send(Command::AddSource {
-                scene: scene.clone(),
-                kind: SourceKind::AppAudio(app.clone()),
-            });
-        });
-        menu.append(&button);
-    }
-    popover.set_child(Some(&menu));
-}
-
-fn existing_elsewhere(s: &Snapshot, scene: &str) -> Vec<(Id, &'static str, String)> {
-    let here: Vec<&Id> = s
-        .scenes
-        .iter()
-        .find(|sc| sc.id == scene)
-        .map(|sc| sc.items.iter().map(|i| &i.source).collect())
-        .unwrap_or_default();
-    s.sources
-        .iter()
-        .filter(|src| !here.contains(&&src.id))
-        .map(|src| {
-            (
-                src.id.clone(),
-                labels::source_icon(&src.kind),
-                src.name.clone(),
-            )
-        })
-        .collect()
-}
-
-fn heading(text: &str) -> gtk::Label {
-    let l = gtk::Label::builder()
-        .label(text)
-        .xalign(0.0)
-        .margin_start(6)
-        .margin_top(2)
-        .build();
-    l.add_css_class("caption-heading");
-    l.add_css_class("dim-label");
-    l
-}
-
-fn menu_button(icon: &str, label: &str) -> gtk::Button {
-    let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    content.append(&gtk::Image::from_icon_name(icon));
-    content.append(&gtk::Label::new(Some(label)));
-    let b = gtk::Button::builder().child(&content).build();
-    b.add_css_class("flat");
-    b
 }
