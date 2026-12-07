@@ -309,10 +309,6 @@ list.dock-list,
   background: var(--selection);
 }
 
-.dest-row {
-  padding: 2px 0;
-}
-
 .mixer-strip {
   padding: 4px 8px;
   border-bottom: 1px solid var(--border);
@@ -430,18 +426,6 @@ stacksidebar row:selected {
   background-color: alpha(currentColor, 0.14);
 }
 
-.pill.connecting,
-.pill.reconnecting {
-  background-color: var(--warning);
-  color: #1c1d21;
-}
-
-.pill.live {
-  background-color: var(--success);
-  color: #ffffff;
-}
-
-.pill.failed,
 .pill.on-air {
   background-color: var(--live);
   color: #ffffff;

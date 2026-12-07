@@ -13,7 +13,6 @@ use tomate_core::{PreviewImage, PreviewSink};
 
 use crate::core_link::CoreLink;
 use crate::labels;
-use crate::panels::destinations::{Destinations, DestinationsOut};
 use crate::panels::mixer::{Mixer, MixerMsg};
 use crate::panels::scenes::Scenes;
 use crate::panels::sources::Sources;
@@ -41,7 +40,6 @@ struct Parts {
     _scenes: Controller<Scenes>,
     _sources: Controller<Sources>,
     mixer: Controller<Mixer>,
-    _destinations: Controller<Destinations>,
 }
 
 pub struct App {
@@ -132,12 +130,6 @@ impl Component for App {
             _scenes: Scenes::builder().launch(link.clone()).detach(),
             _sources: Sources::builder().launch(link.clone()).detach(),
             mixer: Mixer::builder().launch(link.clone()).detach(),
-            _destinations: Destinations::builder().launch(link.clone()).forward(
-                sender.input_sender(),
-                |out| match out {
-                    DestinationsOut::Manage => AppMsg::OpenSettings(Some("destinos")),
-                },
-            ),
         };
 
         // Columna izquierda a toda la altura: escenas arriba y fuentes debajo, a partes iguales.
@@ -161,8 +153,7 @@ impl Component for App {
             .margin_bottom(4)
             .build();
         docks.append(parts.mixer.widget());
-        docks.append(parts._destinations.widget());
-        // Mezclador y destinos conservan su altura; la vista previa se queda con el resto.
+        // El mezclador conserva su altura; la vista previa se queda con el resto.
         docks.set_size_request(-1, 280);
 
         let right = gtk::Paned::builder()
