@@ -1,68 +1,32 @@
-//! Piezas comunes de los paneles.
+//! Piezas comunes de los diálogos y formatos de números.
 
 use gtk::prelude::*;
 
-/// Panel con título, contenido desplazable y una barra inferior opcional.
-pub fn dock(title: &str, body: &impl IsA<gtk::Widget>, footer: Option<&gtk::Box>) -> gtk::Box {
-    let dock = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    dock.add_css_class("card");
-    dock.add_css_class("dock");
-    dock.set_overflow(gtk::Overflow::Hidden);
-    let label = gtk::Label::builder().label(title).xalign(0.0).build();
-    label.add_css_class("heading");
-    label.add_css_class("dock-title");
-    dock.append(&label);
-    let scroll = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .vexpand(true)
-        .child(body)
+/// Cuadrícula de formulario: etiquetas a la derecha en la primera columna, controles en la segunda.
+pub fn form() -> gtk::Grid {
+    let grid = gtk::Grid::builder()
+        .row_spacing(4)
+        .column_spacing(8)
         .build();
-    dock.append(&scroll);
-    if let Some(footer) = footer {
-        dock.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        footer.add_css_class("dock-footer");
-        dock.append(footer);
-    }
-    dock
+    grid.add_css_class("form");
+    grid
 }
 
-pub fn footer() -> gtk::Box {
-    gtk::Box::new(gtk::Orientation::Horizontal, 2)
+/// Añade a `grid` la fila `row` con su etiqueta y su control.
+pub fn field(grid: &gtk::Grid, row: i32, label: &str, widget: &impl IsA<gtk::Widget>) {
+    let l = gtk::Label::builder().label(label).xalign(1.0).build();
+    l.add_css_class("field-label");
+    grid.attach(&l, 0, row, 1, 1);
+    grid.attach(widget, 1, row, 1, 1);
 }
 
-pub fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
-    let b = gtk::Button::builder()
-        .icon_name(icon)
-        .tooltip_text(tooltip)
-        .valign(gtk::Align::Center)
-        .build();
-    b.add_css_class("flat");
-    b
-}
-
-/// Etiqueta en forma de píldora; `class` elige el color (ver `style.css`).
-pub fn pill(text: &str) -> gtk::Label {
-    let l = gtk::Label::new(Some(text));
-    l.add_css_class("pill");
-    l.set_valign(gtk::Align::Center);
-    l
-}
-
-/// Deja en `widget` solo la clase `class` de entre `all`.
-pub fn set_class(widget: &impl IsA<gtk::Widget>, all: &[&str], class: &str) {
-    for c in all {
-        if *c != class {
-            widget.remove_css_class(c);
-        }
-    }
-    widget.add_css_class(class);
-}
-
-pub fn dim_caption(text: &str) -> gtk::Label {
+/// Texto de ayuda atenuado que abarca el ancho total.
+pub fn note(text: &str) -> gtk::Label {
     let l = gtk::Label::builder()
         .label(text)
         .xalign(0.0)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .wrap(true)
+        .max_width_chars(70)
         .build();
     l.add_css_class("caption");
     l.add_css_class("dim-label");

@@ -9,7 +9,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 
 use tomate_protocol::engine::Secret;
-pub use tomate_protocol::engine::{AudioApp, Capabilities};
+pub use tomate_protocol::engine::{AudioApp, AudioLevel, Capabilities};
 
 pub type Id = String;
 
@@ -43,6 +43,11 @@ impl Snapshot {
 
     pub fn source(&self, id: &str) -> Option<&Source> {
         self.sources.iter().find(|s| s.id == id)
+    }
+
+    /// Nombre que se propone para una fuente nueva de ese tipo, sin repetir ninguno.
+    pub fn suggest_source_name(&self, kind: &SourceKind) -> String {
+        crate::model::suggest_source_name(kind, self.sources.iter().map(|s| s.name.as_str()))
     }
 
     pub fn program_scene(&self) -> Option<&Scene> {
@@ -225,13 +230,27 @@ pub enum Command {
     SetProgram(Id),
     /// La UI muestra (o deja de mostrar) la vista previa. No se persiste.
     SetPreview(bool),
-    AddScene,
+    /// Crea una escena vacía con ese nombre, que no puede estar vacío ni repetido.
+    AddScene {
+        name: String,
+    },
     RemoveScene(Id),
+    /// Cambia el nombre de una escena, con la misma validación que `AddScene`.
+    RenameScene {
+        id: Id,
+        name: String,
+    },
+    /// Sube (hacia el principio de la lista) o baja una escena.
+    MoveScene {
+        id: Id,
+        up: bool,
+    },
     /// Crea una fuente global nueva y la añade a la escena. Una pantalla abre antes el diálogo
     /// del portal: la fuente aparece cuando el usuario la elige (o un aviso si cancela).
     AddSource {
         scene: Id,
         kind: SourceKind,
+        name: String,
     },
     /// Añade a la escena una fuente que ya existe (regla 14).
     AddExisting {
@@ -308,4 +327,23 @@ pub enum CoreEvent {
     Snapshot(Arc<Snapshot>),
     /// Aviso para el usuario (portal cancelado, key rechazada, error del motor…).
     Notice(String),
+    /// Niveles de audio, unas 20 veces por segundo. Telemetría de ejecución: va fuera de la
+    /// instantánea y sin revisión, para no resincronizar la UI con cada medida.
+    Levels(Arc<Levels>),
+}
+
+/// Niveles de audio de un intervalo, en dBFS por canal. Una fuente que no aparece no entregó
+/// audio (inactiva, fuera de programa o motor reiniciándose).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Levels {
+    /// Mezcla del programa, tras el volumen de cada fuente: lo que se transmite.
+    pub program: Option<AudioLevel>,
+    /// Cada fuente antes de su volumen y de su silencio (antes del fader).
+    pub sources: Vec<(Id, AudioLevel)>,
+}
+
+impl Levels {
+    pub fn source(&self, id: &str) -> Option<&AudioLevel> {
+        self.sources.iter().find(|(s, _)| s == id).map(|(_, l)| l)
+    }
 }

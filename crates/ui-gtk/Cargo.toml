@@ -15,6 +15,5 @@ path = "src/main.rs"
 tomate-protocol.workspace = true
 tomate-core.workspace = true
 gtk.workspace = true
-adw.workspace = true
+relm4.workspace = true
 gdk-wayland.workspace = true
-async-channel.workspace = true

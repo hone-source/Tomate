@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
 use tomate_core::processes::browser::{BrowserEvent, BrowserHost};
@@ -24,7 +25,9 @@ use tomate_core::processes::child::ChildEvent;
 use tomate_core::processes::engine::{EngineHost, HostEvent};
 use tomate_core::services::portal::ScreenCapture;
 use tomate_core::spec::SpecModel;
-use tomate_protocol::engine::{EngineSpec, EngineToCore, Id, Secret, SourceKind};
+use tomate_protocol::engine::{
+    AudioLevel, EngineSpec, EngineToCore, Id, LEVEL_INTERVAL_MS, Levels, Secret, SourceKind,
+};
 
 struct Dev {
     path: String,
@@ -199,7 +202,26 @@ fn print_event(ev: HostEvent) {
         }
         HostEvent::Message(EngineToCore::Capabilities(c)) => println!("[capacidades] {c:?}"),
         HostEvent::Message(EngineToCore::Error(e)) => println!("[error] {e:?}"),
+        HostEvent::Message(EngineToCore::Levels(l)) => print_levels(&l),
         HostEvent::Message(other) => println!("[motor] {other:?}"),
+    }
+}
+
+/// Los niveles llegan unas 20 veces por segundo: se muestra uno de cada segundo.
+fn print_levels(l: &Levels) {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    if !COUNT
+        .fetch_add(1, Ordering::Relaxed)
+        .is_multiple_of(1000 / LEVEL_INTERVAL_MS)
+    {
+        return;
+    }
+    let fmt = |lv: &AudioLevel| format!("pico {:?} rms {:?} dB", lv.peak_db, lv.rms_db);
+    if let Some(p) = &l.program {
+        println!("[niveles] salida: {}", fmt(p));
+    }
+    for (id, lv) in &l.sources {
+        println!("[niveles] {id}: {}", fmt(lv));
     }
 }
 

@@ -10,6 +10,7 @@ use tomate_protocol::engine::AudioApp;
 use crate::client::{Activity, Canvas, Id, Profile, Rect, SourceKind};
 
 mod edit;
+pub(crate) use edit::suggest_source_name;
 pub mod persist;
 
 /// Versión de los tres archivos. Súbela y añade una migración en `persist` al cambiar el formato.

@@ -33,15 +33,18 @@ impl Core {
         result: Result<ScreenCapture, String>,
     ) {
         match (target, result) {
-            (ScreenTarget::New { scene }, Ok(cap)) => {
+            (ScreenTarget::New { scene, name }, Ok(cap)) => {
                 let token = cap.restore_token.clone();
                 let added = {
                     let mut doc = self.doc.clone();
+                    // Otra fuente pudo tomar el nombre mientras el portal estaba abierto.
+                    let name = doc.free_source_name(&name);
                     doc.add_source(
                         &scene,
                         SourceKindDoc::Screen {
                             restore_token: token,
                         },
+                        &name,
                     )
                     .map(|id| (id, doc))
                 };

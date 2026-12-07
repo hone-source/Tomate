@@ -37,10 +37,11 @@ ashpd = { version = "0.14.3", default-features = false, features = ["async-io", 
 # Socketpair y SCM_RIGHTS de los canales internos. Apache-2.0 o MIT.
 rustix = { version = "1", features = ["std", "net", "fs", "time", "stdio"] }
 
-# Solo el crate `ui-gtk`. MIT (enlazan GTK 4.24 y libadwaita 1.10 del SDK, LGPL-2.1+).
+# Solo el crate `ui-gtk`. MIT (enlaza GTK 4.24 del SDK, LGPL-2.1+).
 gtk = { package = "gtk4", version = "0.11.5", features = ["v4_24"] }
-adw = { package = "libadwaita", version = "0.9.2", features = ["v1_10"] }
+# Componentes de la UI (patrón Elm sobre gtk4-rs). Apache-2.0 o MIT; sus dependencias (tokio,
+# flume, fragile, futures, tracing) son MIT o Apache-2.0. Sin features por defecto: `css` y las
+# `gnome_*` posteriores a la 42 arrastrarían libadwaita.
+relm4 = { version = "0.11", default-features = false, features = ["macros"] }
 # Handle de la ventana para que el diálogo del portal cuelgue de ella. MIT.
 gdk-wayland = { package = "gdk4-wayland", version = "0.11.5", features = ["v4_20"] }
-# Eventos del núcleo (otro hilo) al hilo de GTK. Apache-2.0 o MIT.
-async-channel = "2.5"

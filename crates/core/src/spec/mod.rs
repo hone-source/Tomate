@@ -1,5 +1,5 @@
 //! Modelo del spec del motor con revisión por objeto (sección 6) y validación de los campos
-//! inmutables en vivo (regla 8). Como en OBS, mientras se transmite no cambian ni el lienzo ni
+//! inmutables en vivo (regla 8). Mientras se transmite no cambian ni el lienzo ni
 //! nada de lo que usa un destino activo (servidor, perfil y codificación): cambiarlo obligaría a
 //! reiniciar la salida y cortaría la emisión. El bitrate solo cambiará en vivo con el bitrate
 //! dinámico del motor (sección 8).

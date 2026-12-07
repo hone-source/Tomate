@@ -1,7 +1,7 @@
-//! Paneles de la ventana principal: escenas, fuentes (con su diálogo de propiedades), mezclador y
-//! destinos.
+//! Paneles de la ventana principal: escenas, fuentes (con sus ventanas para añadir una y de
+//! propiedades) y mezclador.
 
-pub(crate) mod destinations;
+mod add_source;
 pub(crate) mod mixer;
 mod properties;
 pub(crate) mod scenes;
