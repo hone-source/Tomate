@@ -7,6 +7,7 @@ use tomate_protocol::engine::VideoPath;
 pub fn source_kind(kind: &SourceKind) -> &'static str {
     match kind {
         SourceKind::Screen => "Pantalla",
+        SourceKind::Window => "Ventana",
         SourceKind::Microphone => "Micrófono",
         SourceKind::AppAudio(_) => "Audio de aplicación",
         SourceKind::Browser { .. } => "Navegador",
@@ -16,6 +17,7 @@ pub fn source_kind(kind: &SourceKind) -> &'static str {
 pub fn source_icon(kind: &SourceKind) -> &'static str {
     match kind {
         SourceKind::Screen => "video-display-symbolic",
+        SourceKind::Window => "focus-windows-symbolic",
         SourceKind::Microphone => "audio-input-microphone-symbolic",
         SourceKind::AppAudio(_) => "audio-speakers-symbolic",
         SourceKind::Browser { .. } => "web-browser-symbolic",
@@ -25,7 +27,7 @@ pub fn source_icon(kind: &SourceKind) -> &'static str {
 /// Dispositivo, pantalla o tamaño, para los subtítulos.
 pub fn source_detail(kind: &SourceKind) -> String {
     match kind {
-        SourceKind::Screen => "elegida en el portal".into(),
+        SourceKind::Screen | SourceKind::Window => "elegida en el portal".into(),
         SourceKind::Microphone => "dispositivo predeterminado".into(),
         SourceKind::AppAudio(app) => app.name.clone(),
         SourceKind::Browser { width, height, .. } => format!("{width}×{height}"),

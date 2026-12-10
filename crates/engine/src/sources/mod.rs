@@ -14,17 +14,19 @@ use std::time::Instant;
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
-use tomate_protocol::engine::{Id, Rev, SourceKind, SourceSpec};
+use tomate_protocol::engine::{EngineToCore, Id, Rev, SourceKind, SourceSpec};
 
 use crate::ctx::{Ctx, Event, bus_error, log};
 use crate::production::Production;
 use crate::scene::Layout;
 
 use self::app_audio::NODE_PREFIX;
+use self::crop::Crop;
 use self::pipeline::build_pipeline;
 use self::web::WebFeed;
 
 pub(crate) mod app_audio;
+mod crop;
 mod link;
 mod pipeline;
 pub(crate) mod web;
@@ -128,12 +130,30 @@ impl Source {
             .and_then(|s| s.downcast::<gst_app::AppSink>().ok())
             .ok_or("fuente sin appsink")?;
         let l = link.clone();
+        // Las pantallas (y las ventanas, que para el motor son lo mismo) se recortan a su zona
+        // válida y anuncian su tamaño al núcleo.
+        let mut crop = matches!(spec.kind, SourceKind::Screen { .. }).then(Crop::default);
+        let (c, id) = (ctx.clone(), spec.id.clone());
         sink.set_callbacks(
             gst_app::AppSinkCallbacks::builder()
                 .new_sample(move |s| {
                     let sample = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
-                    if let (Some(buf), Some(caps)) = (sample.buffer_owned(), sample.caps()) {
-                        l.push(buf, caps);
+                    let (Some(buf), Some(caps)) = (sample.buffer(), sample.caps()) else {
+                        return Ok(gst::FlowSuccess::Ok);
+                    };
+                    match crop.as_mut().and_then(|cr| cr.apply(buf, caps)) {
+                        Some(out) => {
+                            if let Some((width, height)) = out.adopted {
+                                log(format!("fuente «{id}»: imagen de {width}x{height}"));
+                                c.send(&EngineToCore::SourceSize {
+                                    source: id.clone(),
+                                    width,
+                                    height,
+                                });
+                            }
+                            l.push(out.buffer, &out.caps);
+                        }
+                        None => l.push(buf.to_owned(), caps),
                     }
                     Ok(gst::FlowSuccess::Ok)
                 })

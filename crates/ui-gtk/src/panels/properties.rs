@@ -120,7 +120,7 @@ impl Component for Properties {
         let specific = form();
         let mut description = None;
         let read_kind: Box<dyn Fn() -> SourceKind> = match &src.kind {
-            SourceKind::Screen => {
+            SourceKind::Screen | SourceKind::Window => {
                 description = Some("Siempre activa: así el portal no vuelve a pedir permiso");
                 let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
                 row.append(
@@ -138,8 +138,9 @@ impl Component for Properties {
                     }
                 });
                 row.append(&choose);
-                field(&specific, 0, "Pantalla", &row);
-                Box::new(|| SourceKind::Screen)
+                field(&specific, 0, labels::source_kind(&src.kind), &row);
+                let kind = src.kind.clone();
+                Box::new(move || kind.clone())
             }
             SourceKind::Microphone => {
                 let label = gtk::Label::builder()

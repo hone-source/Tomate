@@ -17,13 +17,13 @@ use tomate_protocol::engine::{
 };
 
 use crate::client::{Command, CoreEvent, Id, Levels, ProcessState, Reply, Snapshot};
+use crate::model::Document;
 use crate::model::persist::{self, OnDisk};
-use crate::model::{Document, SourceKindDoc};
 use crate::processes::browser::{BrowserEvent, BrowserHost};
 use crate::processes::child::ChildEvent;
 use crate::processes::engine::{EngineHost, HostEvent};
 use crate::processes::preview::PreviewSink;
-use crate::services::portal::ScreenCapture;
+use crate::services::portal::{CaptureKind, ScreenCapture};
 use crate::services::secrets::SecretStore;
 use crate::spec::SpecModel;
 
@@ -150,10 +150,14 @@ enum Input {
 }
 
 enum ScreenTarget {
-    /// Fuente nueva: se crea en la escena si el usuario elige una pantalla.
-    New { scene: Id, name: String },
-    /// Fuente que ya existe (arranque o «Elegir…»).
-    Existing { source: Id },
+    /// Fuente nueva: se crea en la escena si el usuario elige una pantalla o una ventana.
+    New {
+        scene: Id,
+        name: String,
+        kind: CaptureKind,
+    },
+    /// Fuente que ya existe: al arrancar, con su token, o con «Elegir otra…» (`chosen`).
+    Existing { source: Id, chosen: bool },
 }
 
 struct Core {
@@ -174,10 +178,13 @@ struct Core {
     browser_closing: Option<JoinHandle<()>>,
     secrets: SecretStore,
 
+    /// Sesiones del portal de las pantallas y las ventanas.
     screens: HashMap<Id, ScreenCapture>,
-    /// Pantallas con el diálogo del portal abierto.
+    /// Pantallas y ventanas con el diálogo del portal abierto.
     screens_pending: HashSet<Id>,
     screen_errors: HashMap<Id, String>,
+    /// Ventanas recién elegidas que se encajan a su tamaño real en cuanto el motor lo da.
+    fit_pending: HashSet<Id>,
     parent_window: Option<String>,
 
     /// Último estado que reportó el motor para cada objeto.
@@ -222,6 +229,7 @@ impl Core {
             screens: HashMap::new(),
             screens_pending: HashSet::new(),
             screen_errors: HashMap::new(),
+            fit_pending: HashSet::new(),
             parent_window: None,
             statuses: HashMap::new(),
             starting: HashMap::new(),
@@ -239,21 +247,28 @@ impl Core {
             // Solo puede fallar la regla 8, imposible sin destinos habilitados.
             eprintln!("[tomate-core] spec inicial: {e}");
         }
-        // Las pantallas vuelven con su token, sin diálogo si el permiso sigue concedido.
-        let screens: Vec<(Id, Option<String>)> = core
+        // Las pantallas y las ventanas vuelven con su token, sin diálogo si el permiso sigue
+        // concedido.
+        let screens: Vec<(Id, CaptureKind, Option<String>)> = core
             .doc
             .collection
             .sources
             .iter()
-            .filter_map(|s| match &s.kind {
-                SourceKindDoc::Screen { restore_token } => {
-                    Some((s.id.clone(), restore_token.clone()))
-                }
-                _ => None,
+            .filter_map(|s| {
+                let kind = s.kind.capture()?;
+                Some((
+                    s.id.clone(),
+                    kind,
+                    s.kind.restore_token().map(str::to_string),
+                ))
             })
             .collect();
-        for (id, token) in screens {
-            core.open_screen(ScreenTarget::Existing { source: id }, token);
+        for (id, kind, token) in screens {
+            let target = ScreenTarget::Existing {
+                source: id,
+                chosen: false,
+            };
+            core.open_screen(target, kind, token);
         }
         core
     }

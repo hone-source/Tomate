@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use tomate_protocol::engine::AudioApp;
 
 use crate::client::{Activity, Canvas, Id, Profile, Rect, SourceKind};
+use crate::services::portal::CaptureKind;
 
 mod edit;
 pub(crate) use edit::suggest_source_name;
@@ -62,6 +63,12 @@ pub enum SourceKindDoc {
         #[serde(default)]
         restore_token: Option<String>,
     },
+    /// Ventana de una aplicación, con su propio `restore_token`. Para el motor es una pantalla
+    /// más (sección 5).
+    Window {
+        #[serde(default)]
+        restore_token: Option<String>,
+    },
     Microphone,
     /// Audio de una aplicación: binario y nombre tal como los da PipeWire (spike 4).
     AppAudio {
@@ -80,6 +87,7 @@ impl SourceKindDoc {
     pub fn to_client(&self) -> SourceKind {
         match self {
             SourceKindDoc::Screen { .. } => SourceKind::Screen,
+            SourceKindDoc::Window { .. } => SourceKind::Window,
             SourceKindDoc::Microphone => SourceKind::Microphone,
             SourceKindDoc::AppAudio { binary, name } => SourceKind::AppAudio(AudioApp {
                 binary: binary.clone(),
@@ -93,8 +101,35 @@ impl SourceKindDoc {
         }
     }
 
-    pub fn is_screen(&self) -> bool {
-        matches!(self, SourceKindDoc::Screen { .. })
+    /// Pantalla o ventana: lo que se pide al portal de captura.
+    pub fn capture(&self) -> Option<CaptureKind> {
+        match self {
+            SourceKindDoc::Screen { .. } => Some(CaptureKind::Screen),
+            SourceKindDoc::Window { .. } => Some(CaptureKind::Window),
+            _ => None,
+        }
+    }
+
+    pub fn is_capture(&self) -> bool {
+        self.capture().is_some()
+    }
+
+    /// Fuente de captura del tipo dado, con el token que devolvió el portal.
+    pub fn capture_with(kind: CaptureKind, restore_token: Option<String>) -> SourceKindDoc {
+        match kind {
+            CaptureKind::Screen => SourceKindDoc::Screen { restore_token },
+            CaptureKind::Window => SourceKindDoc::Window { restore_token },
+        }
+    }
+
+    /// Token del portal de una pantalla o una ventana.
+    pub fn restore_token(&self) -> Option<&str> {
+        match self {
+            SourceKindDoc::Screen { restore_token } | SourceKindDoc::Window { restore_token } => {
+                restore_token.as_deref()
+            }
+            _ => None,
+        }
     }
 
     pub fn is_browser(&self) -> bool {

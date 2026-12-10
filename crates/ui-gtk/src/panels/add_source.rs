@@ -121,6 +121,7 @@ impl Component for AddSource {
         sources.append(&heading("Fuente nueva"));
         let kinds = vec![
             SourceKind::Screen,
+            SourceKind::Window,
             SourceKind::Microphone,
             SourceKind::Browser {
                 url: "https://x.com/Unperson01".into(),
@@ -323,7 +324,7 @@ impl AddSource {
             self.name.grab_focus();
             return;
         }
-        // La pantalla aparece cuando se elige en el portal; la URL de una fuente web se pide justo
+        // La pantalla o la ventana aparece cuando se elige en el portal; la URL de una fuente web se pide justo
         // después de crearla.
         let snap = self.link.snapshot();
         if is_browser
@@ -391,7 +392,8 @@ fn top_bar(title: &str, sender: &ComponentSender<AddSource>) -> gtk::Box {
 
 fn description(kind: &SourceKind) -> &'static str {
     match kind {
-        SourceKind::Screen => "Una pantalla o ventana, elegida en el portal",
+        SourceKind::Screen => "Una pantalla completa, elegida en el portal",
+        SourceKind::Window => "La ventana de una aplicación, elegida en el portal",
         SourceKind::Microphone => "Entrada de audio predeterminada",
         SourceKind::Browser { .. } => "Una página web: alertas y overlays",
         SourceKind::AppAudio(_) => "El sonido de una aplicación concreta",

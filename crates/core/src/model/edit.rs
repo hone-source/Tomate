@@ -135,7 +135,19 @@ impl Document {
     }
 
     pub fn add_existing(&mut self, scene: &str, source: &str) -> Outcome {
-        let rect = default_rect(&self.source_mut(source)?.kind);
+        let kind = self.source_mut(source)?.kind.clone();
+        // Una ventana ya encajada a su tamaño conserva el rect que tiene en otra escena.
+        let current = matches!(kind, SourceKindDoc::Window { .. })
+            .then(|| {
+                self.collection
+                    .scenes
+                    .iter()
+                    .flat_map(|s| &s.items)
+                    .find(|i| i.source == source)
+                    .and_then(|i| i.rect)
+            })
+            .flatten();
+        let rect = current.or_else(|| default_rect(&kind));
         let sc = self.scene_mut(scene)?;
         if sc.items.iter().any(|i| i.source == source) {
             return Err("La fuente ya está en la escena".into());
@@ -186,7 +198,8 @@ impl Document {
         let name = self.source_name(Some(id), name)?;
         let src = self.source_mut(id)?;
         src.kind = match (&src.kind, kind) {
-            (SourceKindDoc::Screen { .. }, SourceKind::Screen) => src.kind.clone(),
+            (SourceKindDoc::Screen { .. }, SourceKind::Screen)
+            | (SourceKindDoc::Window { .. }, SourceKind::Window) => src.kind.clone(),
             (SourceKindDoc::Microphone, SourceKind::Microphone) => SourceKindDoc::Microphone,
             (SourceKindDoc::AppAudio { .. }, SourceKind::AppAudio(app)) => {
                 SourceKindDoc::AppAudio {
@@ -239,6 +252,35 @@ impl Document {
         let (keep, gone): (Vec<_>, Vec<_>) = c.sources.drain(..).partition(|s| used(&s.id));
         c.sources = keep;
         gone
+    }
+
+    /// Encaja una fuente en todas sus escenas a su tamaño real en píxeles, reducida si no cabe en
+    /// el lienzo, con su proporción y centrada.
+    pub fn fit_to_size(&mut self, source: &str, width: u32, height: u32) -> Outcome {
+        if width == 0 || height == 0 {
+            return Ok(None);
+        }
+        let c = self.settings.canvas;
+        let (cw, ch) = (f64::from(c.width), f64::from(c.height));
+        let (w, h) = (f64::from(width), f64::from(height));
+        let scale = (cw / w).min(ch / h).min(1.0);
+        let (rw, rh) = (w * scale / cw, h * scale / ch);
+        let rect = Rect {
+            x: (1.0 - rw) / 2.0,
+            y: (1.0 - rh) / 2.0,
+            w: rw,
+            h: rh,
+        };
+        for item in self
+            .collection
+            .scenes
+            .iter_mut()
+            .flat_map(|s| &mut s.items)
+            .filter(|i| i.source == source)
+        {
+            item.rect = Some(rect);
+        }
+        Ok(None)
     }
 
     // ───────────────────────── Lienzo y perfiles ─────────────────────────
@@ -321,6 +363,7 @@ pub(crate) fn suggest_source_name<'a>(
 ) -> String {
     let base = match kind {
         SourceKind::Screen => "Pantalla".into(),
+        SourceKind::Window => "Ventana".into(),
         SourceKind::Microphone => "Micrófono".into(),
         SourceKind::AppAudio(app) => format!("Audio de {}", app.name),
         SourceKind::Browser { .. } => "Navegador".into(),
@@ -330,7 +373,8 @@ pub(crate) fn suggest_source_name<'a>(
 
 fn default_rect(kind: &SourceKindDoc) -> Option<Rect> {
     let (x, y, w, h) = match kind {
-        SourceKindDoc::Screen { .. } => (0.0, 0.0, 1.0, 1.0),
+        // Una ventana entra a lienzo completo; el núcleo la encaja cuando el motor da su tamaño.
+        SourceKindDoc::Screen { .. } | SourceKindDoc::Window { .. } => (0.0, 0.0, 1.0, 1.0),
         SourceKindDoc::Browser { .. } => (0.25, 0.25, 0.5, 0.5),
         SourceKindDoc::Microphone | SourceKindDoc::AppAudio { .. } => return None,
     };

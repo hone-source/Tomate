@@ -95,6 +95,8 @@ pub struct Source {
 pub enum SourceKind {
     /// Pantalla elegida en el portal de captura.
     Screen,
+    /// Ventana de una aplicación, elegida en el portal de captura.
+    Window,
     /// Micrófono predeterminado de PipeWire.
     Microphone,
     /// Audio de una aplicación, elegida entre las que suenan ([`Snapshot::audio_apps`]).
@@ -108,7 +110,10 @@ pub enum SourceKind {
 
 impl SourceKind {
     pub fn has_video(&self) -> bool {
-        matches!(self, SourceKind::Screen | SourceKind::Browser { .. })
+        matches!(
+            self,
+            SourceKind::Screen | SourceKind::Window | SourceKind::Browser { .. }
+        )
     }
 
     pub fn has_audio(&self) -> bool {
@@ -278,7 +283,7 @@ pub enum Command {
         activity: Activity,
         kind: SourceKind,
     },
-    /// Vuelve a abrir el diálogo del portal para elegir otra pantalla.
+    /// Vuelve a abrir el diálogo del portal para elegir otra pantalla u otra ventana.
     ChooseScreen(Id),
     /// Orden imperativa de la sección 6.
     ReloadBrowser(Id),

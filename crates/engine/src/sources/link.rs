@@ -100,13 +100,28 @@ impl Link {
         if slot.closed || (self.detach_hidden && !self.shown()) {
             return;
         }
+        // Una ventana o una página pueden cambiar de tamaño. Un pad vivo no se renegocia: con
+        // varios cambios seguidos, el compositor mapeó un buffer viejo con las caps nuevas (aviso
+        // crítico de `gst_video_frame_map_id`) y `P` dejó de producir frames. El `appsrc` y su pad
+        // se sustituyen por otros nuevos, como al añadir la fuente (sección 5).
+        let renegotiate =
+            slot.appsrc.is_some() && slot.caps.as_ref().is_none_or(|c| c.as_ref() != caps);
+        if renegotiate {
+            self.unlink_slot(&mut slot);
+        }
         if slot.appsrc.is_none() {
             if let Err(e) = self.link(&mut slot, caps) {
                 log(format!("no se pudo enlazar la fuente en P: {e}"));
                 self.unlink_slot(&mut slot);
                 return;
             }
-            if let Some(t) = self.shown_at.lock().unwrap().take() {
+            if renegotiate {
+                log(format!(
+                    "{}: caps nuevas ({}), pad nuevo",
+                    self.prefix,
+                    size(caps)
+                ));
+            } else if let Some(t) = self.shown_at.lock().unwrap().take() {
                 log(format!(
                     "{}: primer frame {} ms después de volver a programa",
                     self.prefix,
@@ -115,11 +130,6 @@ impl Link {
             } else if self.detach_hidden {
                 log(format!("{}: enlazada en P", self.prefix));
             }
-        } else if slot.caps.as_ref().is_none_or(|c| c.as_ref() != caps) {
-            // La pantalla o la página pueden cambiar de tamaño: el appsrc anuncia las caps nuevas.
-            let owned = caps.to_owned();
-            slot.appsrc.as_ref().unwrap().set_caps(Some(&owned));
-            slot.caps = Some(owned);
         }
         let _ = slot.appsrc.as_ref().unwrap().push_buffer(buf);
     }
@@ -268,6 +278,15 @@ impl Link {
             pad.set_property("volume", a.volume);
             pad.set_property("mute", !a.shown);
         }
+    }
+}
+
+/// Tamaño de unas caps de vídeo, para el registro.
+fn size(caps: &gst::CapsRef) -> String {
+    let dim = |f| caps.structure(0).and_then(|s| s.get::<i32>(f).ok());
+    match (dim("width"), dim("height")) {
+        (Some(w), Some(h)) => format!("{w}x{h}"),
+        _ => "sin tamaño".into(),
     }
 }
 

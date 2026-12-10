@@ -23,7 +23,7 @@ use std::thread;
 use tomate_core::processes::browser::{BrowserEvent, BrowserHost};
 use tomate_core::processes::child::ChildEvent;
 use tomate_core::processes::engine::{EngineHost, HostEvent};
-use tomate_core::services::portal::ScreenCapture;
+use tomate_core::services::portal::{CaptureKind, ScreenCapture};
 use tomate_core::spec::SpecModel;
 use tomate_protocol::engine::{
     AudioLevel, EngineSpec, EngineToCore, Id, LEVEL_INTERVAL_MS, Levels, Secret, SourceKind,
@@ -64,7 +64,7 @@ impl Dev {
             if let SourceKind::Screen { node_id } = &mut s.kind {
                 if !self.screens.contains_key(&s.id) {
                     println!("abriendo el portal de pantalla para «{}»…", s.id);
-                    let cap = ScreenCapture::open(None, None)?;
+                    let cap = ScreenCapture::open(CaptureKind::Screen, None, None)?;
                     let fd = cap
                         .remote
                         .try_clone()

@@ -276,7 +276,7 @@ fn items_for(s: &Snapshot) -> Vec<Item> {
         .filter_map(|i| {
             let src = s.source(&i.source)?;
             let style = match src.kind {
-                SourceKind::Screen => Style::Screen,
+                SourceKind::Screen | SourceKind::Window => Style::Screen,
                 SourceKind::Browser { .. } => Style::Browser,
                 SourceKind::Microphone | SourceKind::AppAudio(_) => return None,
             };

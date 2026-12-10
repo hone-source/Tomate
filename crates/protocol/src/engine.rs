@@ -350,6 +350,13 @@ pub enum EngineToCore {
     /// Aplicaciones que tienen ahora algún stream de reproducción, sin duplicados y ordenadas.
     /// Se envía al arrancar y cada vez que cambia.
     AudioApps(Vec<AudioApp>),
+    /// Tamaño real de la imagen de una pantalla o una ventana, ya recortada a su zona válida. Se
+    /// envía con el primer frame y cada vez que cambia. Estado de ejecución: no se persiste.
+    SourceSize {
+        source: Id,
+        width: u32,
+        height: u32,
+    },
     /// Niveles de audio del último intervalo ([`LEVEL_INTERVAL_MS`]). Telemetría de ejecución:
     /// no es estado ni lleva revisión.
     Levels(Levels),
