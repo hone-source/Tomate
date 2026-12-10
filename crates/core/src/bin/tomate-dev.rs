@@ -69,7 +69,7 @@ impl Dev {
                         .remote
                         .try_clone()
                         .map_err(|e| format!("duplicar el remoto: {e}"))?;
-                    self.host.set_remote(s.id.clone(), fd);
+                    self.host.set_remote(s.id.clone(), fd, cap.node_id);
                     self.screens.insert(s.id.clone(), cap);
                 }
                 *node_id = self.screens[&s.id].node_id;

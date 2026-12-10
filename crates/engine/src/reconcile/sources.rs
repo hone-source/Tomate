@@ -133,8 +133,10 @@ impl Engine {
                 continue;
             }
             let remote = match &src.kind {
-                SourceKind::Screen { .. } => match self.remotes.get(&src.id) {
-                    Some(fd) => match fd.try_clone() {
+                // Otra sesión del portal no ve el nodo de la anterior: con un remoto y un nodo de
+                // sesiones distintas, `pipewiresrc` bloquearía el hilo de control hasta fallar.
+                SourceKind::Screen { node_id } => match self.remotes.get(&src.id) {
+                    Some((fd, node)) if node == node_id => match fd.try_clone() {
                         Ok(fd) => Some(fd),
                         Err(e) => {
                             let reason = format!("duplicar el remoto de PipeWire: {e}");
@@ -142,6 +144,11 @@ impl Engine {
                             continue;
                         }
                     },
+                    Some(_) => {
+                        let reason = "esperando la sesión nueva del portal".to_string();
+                        self.report(object, src.rev, ObjectState::Waiting { reason });
+                        continue;
+                    }
                     None => {
                         let reason = "falta el remoto de PipeWire".to_string();
                         self.report(object, src.rev, ObjectState::Waiting { reason });

@@ -130,7 +130,7 @@ pub enum SourceKind {
     /// Tono sintético; `freq_hz` 0 es silencio. Para desarrollo.
     TestAudio { freq_hz: u32 },
     /// Pantalla por el portal. El núcleo entrega el remoto de PipeWire con
-    /// [`CoreToEngine::PipeWireRemote`] para esta misma fuente.
+    /// [`CoreToEngine::PipeWireRemote`] para esta misma fuente y este mismo nodo.
     Screen {
         #[serde(default)]
         node_id: u32,
@@ -312,9 +312,13 @@ pub enum CoreToEngine {
     },
     Heartbeat,
     ApplySpec(EngineSpec),
-    /// Remoto de PipeWire de una fuente de pantalla. Lleva un descriptor adjunto.
+    /// Remoto de PipeWire de una fuente de pantalla, con el node id de su sesión del portal. Lleva
+    /// un descriptor adjunto. Llega antes que el spec con ese nodo: el motor solo abre la captura
+    /// cuando el nodo del remoto y el del spec coinciden (otra sesión no ve el nodo de la anterior
+    /// y `pipewiresrc` bloquearía el hilo de control hasta fallar).
     PipeWireRemote {
         source: Id,
+        node_id: u32,
     },
     /// Stream key de un destino. El motor la olvida al deshabilitarlo o quitarlo.
     Credentials {

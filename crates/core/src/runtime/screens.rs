@@ -96,7 +96,8 @@ impl Core {
                 return;
             }
         };
-        self.host.set_remote(proto::Id(id.clone()), remote);
+        self.host
+            .set_remote(proto::Id(id.clone()), remote, cap.node_id);
         self.screen_errors.remove(&id);
         let old = self.screens.insert(id, cap);
         if let Err(e) = self.commit(doc) {

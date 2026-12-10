@@ -53,7 +53,8 @@ impl Protocol for EngineProtocol {
 struct State {
     spec: Option<EngineSpec>,
     keys: HashMap<Id, Secret>,
-    remotes: HashMap<Id, OwnedFd>,
+    /// Remoto de PipeWire de cada pantalla, con el node id de su sesión.
+    remotes: HashMap<Id, (OwnedFd, u32)>,
     link: Option<Link>,
 }
 
@@ -89,9 +90,10 @@ impl EngineHost {
             // Los envíos solo se encolan: un error aquí es un canal ya roto.
             on_start: Box::new(move |tx: Link| {
                 let mut st = s1.lock().unwrap();
-                for (source, fd) in &st.remotes {
+                for (source, (fd, node_id)) in &st.remotes {
                     let msg = CoreToEngine::PipeWireRemote {
                         source: source.clone(),
+                        node_id: *node_id,
                     };
                     tx.send_with_fds(msg, &[fd.as_fd()])
                         .map_err(|e| format!("reenviar remoto: {e}"))?;
@@ -148,17 +150,20 @@ impl EngineHost {
         st.spec = Some(spec);
     }
 
-    /// Remoto de PipeWire de una fuente de pantalla. El supervisor conserva el original y envía
-    /// duplicados, también en cada reinicio del motor (sin volver a pedir permiso al portal).
-    pub fn set_remote(&self, source: Id, fd: OwnedFd) {
+    /// Remoto de PipeWire de una fuente de pantalla y el node id de su sesión. El supervisor
+    /// conserva el original y envía duplicados, también en cada reinicio del motor (sin volver a
+    /// pedir permiso al portal). Se envía antes que el spec con ese nodo: el motor espera a que
+    /// coincidan para abrir la captura.
+    pub fn set_remote(&self, source: Id, fd: OwnedFd, node_id: u32) {
         let mut st = self.state.lock().unwrap();
         if let Some(link) = &st.link {
             let msg = CoreToEngine::PipeWireRemote {
                 source: source.clone(),
+                node_id,
             };
             let _ = link.send_with_fds(msg, &[fd.as_fd()]);
         }
-        st.remotes.insert(source, fd);
+        st.remotes.insert(source, (fd, node_id));
     }
 
     pub fn forget_remote(&self, source: &Id) {
