@@ -7,8 +7,10 @@ Aplicación de transmisión en vivo para Linux/Wayland, escrita en Rust. Arquite
 Requiere Flatpak con el remote Flathub. Se instala una sola vez (unos 3,5 GB de descarga):
 
 ```bash
-flatpak install --system flathub org.flatpak.Builder org.gnome.Sdk//51 org.gnome.Platform//51 org.freedesktop.Sdk.Extension.rust-stable//26.08
+flatpak install --system flathub org.flatpak.Builder org.gnome.Sdk//51 org.gnome.Platform//51 org.freedesktop.Sdk.Extension.rust-stable//26.08 org.freedesktop.Sdk.Extension.llvm23//26.08
 ```
+
+La extensión `llvm23` solo se usa al compilar (libclang para el bindgen de pipewire-rs), pero `tools/sdk` la carga siempre: sin ella falla cualquier orden.
 
 El `vacompositor` de GStreamer 1.28 no mezcla el alfa por píxel y las fuentes web se verían opacas. `tools/gst-va` compila el plugin `va` con el parche de `patches/gst-plugins-bad/` (descarga el tarball oficial y comprueba su sha256) y lo deja en `target/gst-plugins/`, que `tools/sdk` pone en `GST_PLUGIN_PATH`. Se ejecuta una vez y cada vez que cambie el GStreamer del SDK:
 
@@ -46,7 +48,7 @@ Los cinco crates de `crates/` y su papel están en la sección 11 de [docs/Arqui
 | `core` | `client` (frontera con la UI), `runtime` (el hilo del núcleo: órdenes, destinos, pantallas, procesos hijos e instantánea), `model` (documento del usuario, edición y persistencia), `spec` (spec del motor, regla 8 y derivación desde el documento), `processes` (supervisión del motor, del browser-host, enlace de medios y vista previa) y `services` (portal y almacén de secretos) |
 | `engine` | `reconcile` (spec → estado real, por tipo de objeto), `sources` (fuentes, su paso a `P`, fuentes web y audio por aplicación), `production` (pipeline `P`, reparto de paquetes, niveles de audio y vista previa), `destinations` (supervisor y pipeline de salida de cada destino), `scene`, `probe` y `ctx` |
 | `browser-host` | `link` (canales con el núcleo y el motor), `views` (vistas web) y `handlers` (CEF) |
-| `ui-gtk` | Componentes de Relm4: `window` (raíz), `panels` (escenas, fuentes, propiedades, mezclador y destinos), `settings`, `preview` y `toasts`; `core_link` (órdenes al núcleo y reparto de cada instantánea), `labels` (textos, iconos y CSS con que se presentan los datos del núcleo), `meter` (medidor de nivel), `widgets` y `style.css` (tema propio) |
+| `ui-gtk` | Componentes de Relm4: `window` (raíz), `panels` (escenas, fuentes, mezclador y las ventanas de añadir fuente, `add_source`, y de propiedades), `settings` (lienzo, perfiles de codificación y destinos), `preview` y `toasts`; `core_link` (órdenes al núcleo y reparto de cada instantánea), `labels` (textos, iconos y CSS con que se presentan los datos del núcleo), `meter` (medidor de nivel), `widgets` y `style.css` (tema propio) |
 
 Herramientas de desarrollo: `tomate-dev` (el motor sin la UI) con los specs y páginas de `dev/`, y `tools/rtmp-sink` como receptor RTMP local.
 
