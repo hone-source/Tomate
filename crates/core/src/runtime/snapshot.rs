@@ -88,6 +88,7 @@ impl Core {
             browser_host: self.browser_state.clone(),
             capabilities: self.capabilities.clone(),
             audio_apps: self.audio_apps.clone(),
+            chat_channel: doc.settings.chat_channel.clone(),
         }
     }
 
@@ -179,5 +180,6 @@ pub(super) fn empty_snapshot(doc: &Document) -> Snapshot {
         browser_host: ProcessState::Stopped,
         capabilities: None,
         audio_apps: Vec::new(),
+        chat_channel: doc.settings.chat_channel.clone(),
     }
 }

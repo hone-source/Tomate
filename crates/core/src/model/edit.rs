@@ -339,6 +339,25 @@ impl Document {
         Ok(None)
     }
 
+    /// Canal del panel del chat: se admite con `@` delante y en mayúsculas; vacío lo quita.
+    pub fn set_chat_channel(&mut self, channel: Option<String>) -> Outcome {
+        let channel = channel
+            .map(|c| c.trim().trim_start_matches('@').to_ascii_lowercase())
+            .filter(|c| !c.is_empty());
+        if let Some(c) = &channel
+            && (c.len() > 25
+                || !c
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
+        {
+            return Err(
+                "Nombre de canal no válido: solo letras, números y «_», hasta 25 caracteres".into(),
+            );
+        }
+        self.settings.chat_channel = channel;
+        Ok(None)
+    }
+
     pub fn update_profile(&mut self, mut p: Profile) -> Outcome {
         if is_auto_name(&p.name) {
             p.name = auto_name(p.height);

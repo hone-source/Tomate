@@ -33,6 +33,8 @@ pub struct Snapshot {
     pub capabilities: Option<Capabilities>,
     /// Aplicaciones que reproducen audio ahora, según el motor (vacía si no está en marcha).
     pub audio_apps: Vec<AudioApp>,
+    /// Canal de Twitch del panel del chat.
+    pub chat_channel: Option<String>,
 }
 
 impl Snapshot {
@@ -314,6 +316,8 @@ pub enum Command {
         muted: bool,
     },
     SetCanvas(Canvas),
+    /// Canal de Twitch del panel del chat; `None` o vacío lo quita.
+    SetChatChannel(Option<String>),
     UpdateProfile(Profile),
     AddDestination,
     RemoveDestination(Id),

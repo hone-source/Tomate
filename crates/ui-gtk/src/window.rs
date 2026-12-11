@@ -1,5 +1,6 @@
-//! Ventana principal: cabecera, vista previa, paneles, barra de estado y avisos. Es el componente
-//! raíz: arranca el núcleo, recibe sus eventos y abre los ajustes y el diálogo «Acerca de».
+//! Ventana principal: cabecera, vista previa, paneles, chat de Twitch a la derecha, barra de estado
+//! y avisos. Es el componente raíz: arranca el núcleo, recibe sus eventos y abre los ajustes y el
+//! diálogo «Acerca de».
 
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -13,6 +14,7 @@ use tomate_core::{PreviewImage, PreviewSink};
 
 use crate::core_link::CoreLink;
 use crate::labels;
+use crate::panels::chat::{Chat, ChatOut};
 use crate::panels::mixer::{Mixer, MixerMsg};
 use crate::panels::scenes::Scenes;
 use crate::panels::sources::{Sources, SourcesMsg, SourcesOut};
@@ -44,6 +46,7 @@ struct Parts {
     _scenes: Controller<Scenes>,
     sources: Controller<Sources>,
     mixer: Controller<Mixer>,
+    _chat: Controller<Chat>,
 }
 
 pub struct App {
@@ -141,6 +144,11 @@ impl Component for App {
                 },
             ),
             mixer: Mixer::builder().launch(link.clone()).detach(),
+            _chat: Chat::builder()
+                .launch(link.clone())
+                .forward(sender.input_sender(), |out| match out {
+                    ChatOut::ChooseChannel => AppMsg::OpenSettings(Some("chat")),
+                }),
         };
 
         // Columna izquierda a toda la altura: escenas arriba y fuentes debajo, a partes iguales.
@@ -176,11 +184,39 @@ impl Component for App {
             .resize_end_child(false)
             .build();
 
-        // La columna conserva su ancho; la vista previa se queda con el que sobra.
+        // Columna del chat a la derecha, a toda la altura. Conserva su ancho, como la izquierda.
+        let chat = gtk::Box::builder()
+            .margin_end(4)
+            .margin_top(4)
+            .margin_bottom(4)
+            .build();
+        chat.append(parts._chat.widget());
+        let center = gtk::Paned::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .start_child(&right)
+            .end_child(&chat)
+            .resize_end_child(false)
+            .shrink_start_child(false)
+            .shrink_end_child(false)
+            .build();
+        // El botón muestra u oculta el chat (sin guardarlo); oculto, el `Paned` da todo el sitio
+        // a la vista previa. Empieza visible si hay canal.
+        let chat_toggle = gtk::ToggleButton::builder()
+            .label("Chat")
+            .tooltip_text("Mostrar u ocultar el chat de Twitch")
+            .active(link.snapshot().chat_channel.is_some())
+            .build();
+        chat_toggle
+            .bind_property("active", &chat, "visible")
+            .sync_create()
+            .build();
+        header.pack_end(&chat_toggle);
+
+        // Las columnas conservan su ancho; la vista previa se queda con el que sobra.
         let paned = gtk::Paned::builder()
             .orientation(gtk::Orientation::Horizontal)
             .start_child(&left)
-            .end_child(&right)
+            .end_child(&center)
             .resize_start_child(false)
             .shrink_start_child(false)
             .shrink_end_child(false)
