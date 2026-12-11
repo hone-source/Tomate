@@ -1,6 +1,6 @@
-# Tomate (nombre en clave)
+# Jito (Nombre en clave: Tomate)
 
-Aplicación de transmisión en vivo para Linux/Wayland, escrita en Rust. Arquitectura en [docs/Arquitectura.md](docs/Arquitectura.md).
+Aplicación de transmisión en vivo para Linux escrita en Rust.
 
 ## Preparar el entorno
 
