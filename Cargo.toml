@@ -34,6 +34,9 @@ gstreamer-allocators = { version = "0.25.4", features = ["v1_28"] }
 pipewire = "0.10.1"
 # El núcleo abre la sesión del portal de pantalla. MIT.
 ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "screencast"] }
+# Fuentes de imagen: decodifica GIF (animado), PNG, JPEG y WebP. MIT o Apache-2.0; sus
+# decodificadores (gif, png, zune-jpeg, image-webp…) son MIT, Apache-2.0 o Zlib.
+image = { version = "0.25", default-features = false, features = ["gif", "png", "jpeg", "webp"] }
 # Socketpair y SCM_RIGHTS de los canales internos. Apache-2.0 o MIT.
 rustix = { version = "1", features = ["std", "net", "fs", "time", "stdio"] }
 

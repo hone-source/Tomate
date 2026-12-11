@@ -87,6 +87,10 @@ pub enum SourceKindDoc {
         #[serde(default = "yes")]
         looping: bool,
     },
+    /// Imagen fija o GIF animado. Dentro de Flatpak, la ruta es la del portal de documentos.
+    Image {
+        path: String,
+    },
 }
 
 impl SourceKindDoc {
@@ -108,6 +112,7 @@ impl SourceKindDoc {
                 path: path.clone(),
                 looping: *looping,
             },
+            SourceKindDoc::Image { path } => SourceKind::Image { path: path.clone() },
         }
     }
 

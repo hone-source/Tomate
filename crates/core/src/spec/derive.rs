@@ -46,6 +46,9 @@ impl Document {
                         path: path.clone(),
                         looping: *looping,
                     },
+                    SourceKindDoc::Image { path } => {
+                        proto::SourceKind::Image { path: path.clone() }
+                    }
                 },
                 activity: match s.activity {
                     Activity::Always => proto::Activity::Always,

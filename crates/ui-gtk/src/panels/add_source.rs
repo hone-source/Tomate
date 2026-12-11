@@ -1,7 +1,7 @@
 //! Ventana del botón «+» del panel de fuentes: tipos de fuente nueva, las aplicaciones que suenan
 //! (para una fuente de audio de aplicación) y las fuentes existentes que no están en la escena en
-//! programa (regla 14). El archivo de una fuente de vídeo se elige en el diálogo de archivos del
-//! sistema. Una fuente nueva se nombra en un segundo paso, después de elegirla; una existente se
+//! programa (regla 14). El archivo de una fuente de vídeo o de imagen se elige en el diálogo de
+//! archivos del sistema. Una fuente nueva se nombra en un segundo paso, después de elegirla; una existente se
 //! añade sin más, porque es global y renombrarla cambiaría todas sus escenas.
 
 use std::rc::Rc;
@@ -14,7 +14,7 @@ use tomate_core::client::{AudioApp, Command, Id, Snapshot, SourceKind};
 
 use crate::core_link::CoreLink;
 use crate::labels;
-use crate::widgets::{choose_video, field, form, note};
+use crate::widgets::{choose_image, choose_video, field, form, note};
 
 pub struct AddSourceInit {
     pub link: Rc<CoreLink>,
@@ -39,8 +39,8 @@ pub enum AddSourceMsg {
         list: usize,
         row: usize,
     },
-    /// Ruta del archivo de vídeo elegido en el diálogo.
-    FileChosen(String),
+    /// Vídeo o imagen elegidos en el diálogo de archivos.
+    FileChosen(SourceKind),
     Add,
     /// Vuelve a la página anterior.
     Back,
@@ -58,8 +58,8 @@ pub struct AddSource {
     link: Rc<CoreLink>,
     stack: gtk::Stack,
     app_list: gtk::ListBox,
-    /// Tipos de la lista de fuentes nuevas. Las dos filas siguientes piden un archivo de vídeo y
-    /// llevan al audio de aplicación.
+    /// Tipos de la lista de fuentes nuevas. Las tres filas siguientes piden un archivo de vídeo o
+    /// una imagen y llevan al audio de aplicación.
     kinds: Vec<SourceKind>,
     existing: Vec<Id>,
     /// Aplicaciones de la lista de audio; se rehace cuando cambian.
@@ -140,15 +140,22 @@ impl Component for AddSource {
                 Some(description(kind)),
             ));
         }
-        let file = SourceKind::MediaFile {
-            path: String::new(),
-            looping: true,
-        };
-        new_list.append(&row(
-            labels::source_icon(&file),
-            labels::source_kind(&file),
-            Some(description(&file)),
-        ));
+        let files = [
+            SourceKind::MediaFile {
+                path: String::new(),
+                looping: true,
+            },
+            SourceKind::Image {
+                path: String::new(),
+            },
+        ];
+        for file in &files {
+            new_list.append(&row(
+                labels::source_icon(file),
+                labels::source_kind(file),
+                Some(description(file)),
+            ));
+        }
         let app_audio = row(
             "audio-speakers-symbolic",
             "Audio de aplicación",
@@ -265,11 +272,22 @@ impl Component for AddSource {
             AddSourceMsg::Picked { list, row } => match list {
                 NEW => match row.checked_sub(self.kinds.len()) {
                     None => self.ask_name(self.kinds[row].clone(), SOURCES),
-                    // «Archivo de vídeo»: el nombre se pide cuando se elige el archivo.
+                    // «Archivo de vídeo» e «Imagen»: el nombre se pide cuando se elige el archivo.
+                    // Un vídeo se repite en bucle por defecto: uno de fondo es el caso más común.
                     Some(0) => {
                         let sender = sender.clone();
                         choose_video(root, move |path| {
-                            sender.input(AddSourceMsg::FileChosen(path));
+                            let kind = SourceKind::MediaFile {
+                                path,
+                                looping: true,
+                            };
+                            sender.input(AddSourceMsg::FileChosen(kind));
+                        });
+                    }
+                    Some(1) => {
+                        let sender = sender.clone();
+                        choose_image(root, move |path| {
+                            sender.input(AddSourceMsg::FileChosen(SourceKind::Image { path }));
                         });
                     }
                     // «Audio de aplicación ›».
@@ -289,16 +307,7 @@ impl Component for AddSource {
                     }
                 }
             },
-            AddSourceMsg::FileChosen(path) => {
-                // Se repite en bucle por defecto: un vídeo de fondo es el caso más común.
-                self.ask_name(
-                    SourceKind::MediaFile {
-                        path,
-                        looping: true,
-                    },
-                    SOURCES,
-                );
-            }
+            AddSourceMsg::FileChosen(kind) => self.ask_name(kind, SOURCES),
             AddSourceMsg::Add => self.add(&sender, root),
             AddSourceMsg::Back => {
                 let page = if self.stack.visible_child_name().as_deref() == Some(NAME) {
@@ -327,7 +336,9 @@ impl AddSource {
         title.set_label(labels::source_kind(&kind));
         detail.set_label(&match &kind {
             SourceKind::AppAudio(app) => app.name.clone(),
-            SourceKind::MediaFile { path, .. } => labels::file_name(path),
+            SourceKind::MediaFile { path, .. } | SourceKind::Image { path } => {
+                labels::file_name(path)
+            }
             _ => description(&kind).to_string(),
         });
         self.name
@@ -429,6 +440,7 @@ fn description(kind: &SourceKind) -> &'static str {
         SourceKind::Browser { .. } => "Una página web: alertas y overlays",
         SourceKind::AppAudio(_) => "El sonido de una aplicación concreta",
         SourceKind::MediaFile { .. } => "Un vídeo del disco, en bucle o una sola vez",
+        SourceKind::Image { .. } => "Una imagen fija o un GIF animado",
     }
 }
 

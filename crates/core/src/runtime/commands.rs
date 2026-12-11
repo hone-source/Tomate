@@ -65,10 +65,17 @@ impl Core {
                         path: media_path(&path)?,
                         looping,
                     },
+                    SourceKind::Image { path } => SourceKindDoc::Image {
+                        path: media_path(&path)?,
+                    },
                 };
-                let fit = matches!(kind, SourceKindDoc::MediaFile { .. });
+                let fit = matches!(
+                    kind,
+                    SourceKindDoc::MediaFile { .. } | SourceKindDoc::Image { .. }
+                );
                 let id = self.edit(|d| d.add_source(&scene, kind, &name))?;
-                // Un vídeo entra a lienzo completo y se encaja cuando el motor da su tamaño.
+                // Un vídeo o una imagen entran a lienzo completo y se encajan cuando el motor da su
+                // tamaño.
                 if fit {
                     self.fit_pending.insert(id);
                 }
@@ -99,7 +106,10 @@ impl Core {
                     (
                         SourceKind::MediaFile { path, .. },
                         Some(SourceKindDoc::MediaFile { path: old, .. }),
-                    ) => path.trim() != old,
+                    )
+                    | (SourceKind::Image { path }, Some(SourceKindDoc::Image { path: old })) => {
+                        path.trim() != old
+                    }
                     _ => false,
                 };
                 let out = self.edit(|d| d.update_source(&id, &name, activity, &kind))?;

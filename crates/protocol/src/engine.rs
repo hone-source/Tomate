@@ -153,6 +153,9 @@ pub enum SourceKind {
     /// Archivo de vídeo (vídeo y audio, si los tiene). Con `looping` vuelve al principio sin
     /// hueco; sin él, al terminar suelta sus pads hasta que la fuente se vuelve a abrir.
     MediaFile { path: String, looping: bool },
+    /// Imagen fija (PNG, JPEG, WebP) o GIF animado, que se repite sin fin. El motor la decodifica
+    /// entera al abrirla y entrega el cuadro que toca a la frecuencia del lienzo.
+    Image { path: String },
 }
 
 impl SourceKind {
@@ -163,6 +166,7 @@ impl SourceKind {
                 | SourceKind::Screen { .. }
                 | SourceKind::Browser { .. }
                 | SourceKind::MediaFile { .. }
+                | SourceKind::Image { .. }
         )
     }
 

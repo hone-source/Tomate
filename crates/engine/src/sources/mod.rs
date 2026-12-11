@@ -5,7 +5,8 @@
 //! Las fuentes de GStreamer (prueba, pantalla, captura de audio) tienen un pipeline pequeño que
 //! entrega por `appsink`. Las fuentes web reciben los frames y el audio del browser-host por el
 //! enlace de medios ([`web`]). Un archivo de vídeo tiene un pipeline propio con una rama de vídeo y
-//! otra de audio ([`file`]).
+//! otra de audio ([`file`]). Una imagen se decodifica fuera de GStreamer y la entrega un hilo
+//! propio ([`image`]).
 
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use std::time::Instant;
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
-use tomate_protocol::engine::{EngineToCore, Id, Rev, SourceKind, SourceSpec};
+use tomate_protocol::engine::{EngineToCore, Id, Rev, SourceKind, SourceSpec, VideoPath};
 
 use crate::ctx::{Ctx, Event, bus_error, log};
 use crate::production::Production;
@@ -24,12 +25,14 @@ use crate::scene::Layout;
 use self::app_audio::NODE_PREFIX;
 use self::crop::Crop;
 use self::file::FileFeed;
+use self::image::ImageFeed;
 use self::pipeline::build_pipeline;
 use self::web::WebFeed;
 
 pub(crate) mod app_audio;
 mod crop;
 mod file;
+mod image;
 mod link;
 mod pipeline;
 pub(crate) mod web;
@@ -54,6 +57,7 @@ enum Feed {
     },
     Web(Arc<WebFeed>),
     File(FileFeed),
+    Image(ImageFeed),
 }
 
 impl Source {
@@ -78,6 +82,24 @@ impl Source {
                 started: Instant::now(),
                 feed: Feed::Web(feed),
                 links: vec![video, audio],
+                app_node: None,
+            });
+        }
+
+        if let SourceKind::Image { .. } = spec.kind {
+            // Como una página web oculta, suelta su pad mientras no se ve y no entrega nada.
+            let premultiplied = prod.path == VideoPath::Va;
+            let video = Link::new(prod, spec, layout, true, true, premultiplied);
+            let feed = ImageFeed::start(ctx, spec, prod, video.clone()).inspect_err(|_| {
+                video.close();
+            })?;
+            log(format!("fuente «{}» en marcha (rev {})", spec.id, spec.rev));
+            return Ok(Source {
+                id: spec.id.clone(),
+                rev: spec.rev,
+                started: Instant::now(),
+                feed: Feed::Image(feed),
+                links: vec![video],
                 app_node: None,
             });
         }
@@ -229,6 +251,7 @@ impl Source {
             // Fuera del registro, el lector del enlace de medios ya no la encuentra.
             Feed::Web(feed) => feed.unregister(ctx),
             Feed::File(feed) => feed.stop(),
+            Feed::Image(feed) => feed.stop(),
         }
         for l in &self.links {
             l.close();

@@ -142,11 +142,13 @@ impl Document {
 
     pub fn add_existing(&mut self, scene: &str, source: &str) -> Outcome {
         let kind = self.source_mut(source)?.kind.clone();
-        // Una ventana o un vídeo ya encajados a su tamaño conservan el rect que tienen en otra
-        // escena.
+        // Una ventana, un vídeo o una imagen ya encajados a su tamaño conservan el rect que tienen
+        // en otra escena.
         let current = matches!(
             kind,
-            SourceKindDoc::Window { .. } | SourceKindDoc::MediaFile { .. }
+            SourceKindDoc::Window { .. }
+                | SourceKindDoc::MediaFile { .. }
+                | SourceKindDoc::Image { .. }
         )
         .then(|| {
             self.collection
@@ -237,6 +239,9 @@ impl Document {
                     looping: *looping,
                 }
             }
+            (SourceKindDoc::Image { .. }, SourceKind::Image { path }) => SourceKindDoc::Image {
+                path: media_path(path)?,
+            },
             _ => return Err("No se puede cambiar el tipo de una fuente".into()),
         };
         src.name = name;
@@ -384,16 +389,20 @@ pub(crate) fn suggest_source_name<'a>(
         SourceKind::AppAudio(app) => format!("Audio de {}", app.name),
         SourceKind::Browser { .. } => "Navegador".into(),
         // El nombre del archivo, sin la extensión.
-        SourceKind::MediaFile { path, .. } => std::path::Path::new(path)
-            .file_stem()
-            .map(|s| s.to_string_lossy().trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "Vídeo".into()),
+        SourceKind::MediaFile { path, .. } => file_stem(path).unwrap_or_else(|| "Vídeo".into()),
+        SourceKind::Image { path } => file_stem(path).unwrap_or_else(|| "Imagen".into()),
     };
     unique_name(&base, existing)
 }
 
-/// Ruta de un archivo de vídeo: absoluta, porque el motor no comparte el directorio de trabajo.
+fn file_stem(path: &str) -> Option<String> {
+    std::path::Path::new(path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Ruta de un archivo de vídeo o de imagen: absoluta, porque el motor no comparte el directorio de trabajo.
 pub(crate) fn media_path(path: &str) -> Result<String, String> {
     let path = path.trim();
     if path.is_empty() {
@@ -407,11 +416,12 @@ pub(crate) fn media_path(path: &str) -> Result<String, String> {
 
 fn default_rect(kind: &SourceKindDoc) -> Option<Rect> {
     let (x, y, w, h) = match kind {
-        // Una ventana o un vídeo entran a lienzo completo; el núcleo los encaja cuando el motor da
-        // su tamaño.
+        // Una ventana, un vídeo o una imagen entran a lienzo completo; el núcleo los encaja cuando
+        // el motor da su tamaño.
         SourceKindDoc::Screen { .. }
         | SourceKindDoc::Window { .. }
-        | SourceKindDoc::MediaFile { .. } => (0.0, 0.0, 1.0, 1.0),
+        | SourceKindDoc::MediaFile { .. }
+        | SourceKindDoc::Image { .. } => (0.0, 0.0, 1.0, 1.0),
         SourceKindDoc::Browser { .. } => (0.25, 0.25, 0.5, 0.5),
         SourceKindDoc::Microphone | SourceKindDoc::AppAudio { .. } => return None,
     };

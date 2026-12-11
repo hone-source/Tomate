@@ -108,6 +108,8 @@ pub enum SourceKind {
     },
     /// Archivo de vídeo; con `looping` vuelve a empezar al terminar.
     MediaFile { path: String, looping: bool },
+    /// Imagen fija o GIF animado.
+    Image { path: String },
 }
 
 impl SourceKind {
@@ -118,6 +120,7 @@ impl SourceKind {
                 | SourceKind::Window
                 | SourceKind::Browser { .. }
                 | SourceKind::MediaFile { .. }
+                | SourceKind::Image { .. }
         )
     }
 

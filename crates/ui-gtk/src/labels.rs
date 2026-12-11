@@ -12,6 +12,7 @@ pub fn source_kind(kind: &SourceKind) -> &'static str {
         SourceKind::AppAudio(_) => "Audio de aplicación",
         SourceKind::Browser { .. } => "Navegador",
         SourceKind::MediaFile { .. } => "Archivo de vídeo",
+        SourceKind::Image { .. } => "Imagen",
     }
 }
 
@@ -23,6 +24,7 @@ pub fn source_icon(kind: &SourceKind) -> &'static str {
         SourceKind::AppAudio(_) => "audio-speakers-symbolic",
         SourceKind::Browser { .. } => "web-browser-symbolic",
         SourceKind::MediaFile { .. } => "video-x-generic-symbolic",
+        SourceKind::Image { .. } => "image-x-generic-symbolic",
     }
 }
 
@@ -33,7 +35,7 @@ pub fn source_detail(kind: &SourceKind) -> String {
         SourceKind::Microphone => "dispositivo predeterminado".into(),
         SourceKind::AppAudio(app) => app.name.clone(),
         SourceKind::Browser { width, height, .. } => format!("{width}×{height}"),
-        SourceKind::MediaFile { path, .. } => file_name(path),
+        SourceKind::MediaFile { path, .. } | SourceKind::Image { path } => file_name(path),
     }
 }
 

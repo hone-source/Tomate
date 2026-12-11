@@ -19,6 +19,8 @@ gstreamer-video.workspace = true
 gstreamer-allocators.workspace = true
 # Audio por aplicación: registro y enlaces de PipeWire.
 pipewire.workspace = true
+# Fuentes de imagen.
+image.workspace = true
 
 # Enlace de medios con el browser-host (DMA-BUF y memfd por SCM_RIGHTS) y vista previa (memfd).
 rustix.workspace = true

@@ -25,6 +25,7 @@ enum Style {
     Screen,
     Browser,
     Video,
+    Image,
 }
 
 #[derive(Clone)]
@@ -280,6 +281,7 @@ fn items_for(s: &Snapshot) -> Vec<Item> {
                 SourceKind::Screen | SourceKind::Window => Style::Screen,
                 SourceKind::Browser { .. } => Style::Browser,
                 SourceKind::MediaFile { .. } => Style::Video,
+                SourceKind::Image { .. } => Style::Image,
                 SourceKind::Microphone | SourceKind::AppAudio(_) => return None,
             };
             Some(Item {
@@ -377,6 +379,26 @@ fn draw_items(cr: &cairo::Context, w: f64, h: f64, items: &[Item]) -> Result<(),
                 cr.move_to(cx - side * 0.4, cy - side / 2.0);
                 cr.line_to(cx + side * 0.6, cy);
                 cr.line_to(cx - side * 0.4, cy + side / 2.0);
+                cr.close_path();
+                cr.fill()?;
+            }
+            Style::Image => {
+                cr.set_source_rgb(0.18, 0.24, 0.20);
+                cr.paint()?;
+                // Un sol y una montaña, como el icono de una imagen.
+                let side = iw.min(ih);
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.35);
+                cr.arc(
+                    x + iw * 0.3,
+                    y + ih * 0.3,
+                    side * 0.08,
+                    0.0,
+                    std::f64::consts::TAU,
+                );
+                cr.fill()?;
+                cr.move_to(x + iw * 0.15, y + ih * 0.8);
+                cr.line_to(x + iw * 0.5, y + ih * 0.4);
+                cr.line_to(x + iw * 0.85, y + ih * 0.8);
                 cr.close_path();
                 cr.fill()?;
             }

@@ -11,7 +11,7 @@ use tomate_core::client::{Activity, Command, Id, SourceKind};
 
 use crate::core_link::CoreLink;
 use crate::labels;
-use crate::widgets::{choose_video, field, form, note};
+use crate::widgets::{choose_image, choose_video, field, form, note};
 
 pub struct PropertiesInit {
     pub link: Rc<CoreLink>,
@@ -212,29 +212,7 @@ impl Component for Properties {
                 description = Some(
                     "«Solo si es visible» vuelve a empezar el vídeo cada vez que entra en programa",
                 );
-                let path = Rc::new(RefCell::new(path.clone()));
-                let file = gtk::Label::builder()
-                    .label(labels::file_name(&path.borrow()))
-                    .tooltip_text(path.borrow().as_str())
-                    .xalign(0.0)
-                    .hexpand(true)
-                    .ellipsize(gtk::pango::EllipsizeMode::Middle)
-                    .build();
-                let choose = gtk::Button::with_label("Elegir otro…");
-                choose.connect_clicked({
-                    let (root, path, file) = (root.clone(), path.clone(), file.clone());
-                    move |_| {
-                        let (path, file) = (path.clone(), file.clone());
-                        choose_video(&root, move |chosen| {
-                            file.set_label(&labels::file_name(&chosen));
-                            file.set_tooltip_text(Some(&chosen));
-                            *path.borrow_mut() = chosen;
-                        });
-                    }
-                });
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-                row.append(&file);
-                row.append(&choose);
+                let (row, path) = file_picker(&root, path, false);
                 field(&specific, 0, "Archivo", &row);
                 let repeat = gtk::CheckButton::builder()
                     .label("Repetir en bucle")
@@ -244,6 +222,14 @@ impl Component for Properties {
                 Box::new(move || SourceKind::MediaFile {
                     path: path.borrow().clone(),
                     looping: repeat.is_active(),
+                })
+            }
+            SourceKind::Image { path } => {
+                description = Some("Un GIF animado se repite sin fin");
+                let (row, path) = file_picker(&root, path, true);
+                field(&specific, 0, "Archivo", &row);
+                Box::new(move || SourceKind::Image {
+                    path: path.borrow().clone(),
                 })
             }
         };
@@ -300,4 +286,38 @@ impl Component for Properties {
             PropertiesMsg::Cancel => root.close(),
         }
     }
+}
+
+/// Nombre del archivo y «Elegir otro…», que abre el diálogo de imágenes o el de vídeos. Devuelve la
+/// fila y la ruta, que cambia al elegir otro archivo.
+fn file_picker(root: &gtk::Window, path: &str, image: bool) -> (gtk::Box, Rc<RefCell<String>>) {
+    let path = Rc::new(RefCell::new(path.to_string()));
+    let file = gtk::Label::builder()
+        .label(labels::file_name(&path.borrow()))
+        .tooltip_text(path.borrow().as_str())
+        .xalign(0.0)
+        .hexpand(true)
+        .ellipsize(gtk::pango::EllipsizeMode::Middle)
+        .build();
+    let choose = gtk::Button::with_label("Elegir otro…");
+    choose.connect_clicked({
+        let (root, path, file) = (root.clone(), path.clone(), file.clone());
+        move |_| {
+            let (path, file) = (path.clone(), file.clone());
+            let chosen = move |chosen: String| {
+                file.set_label(&labels::file_name(&chosen));
+                file.set_tooltip_text(Some(&chosen));
+                *path.borrow_mut() = chosen;
+            };
+            if image {
+                choose_image(&root, chosen);
+            } else {
+                choose_video(&root, chosen);
+            }
+        }
+    });
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    row.append(&file);
+    row.append(&choose);
+    (row, path)
 }
