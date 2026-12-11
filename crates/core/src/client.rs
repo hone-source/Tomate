@@ -288,6 +288,13 @@ pub enum Command {
         source: Id,
         up: bool,
     },
+    /// Posición y tamaño de un elemento de vídeo en esa escena. Puede salirse del lienzo. La UI
+    /// conserva la proporción del elemento al redimensionarlo en la vista previa.
+    SetItemRect {
+        scene: Id,
+        source: Id,
+        rect: Rect,
+    },
     UpdateSource {
         id: Id,
         name: String,

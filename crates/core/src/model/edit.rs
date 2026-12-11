@@ -189,6 +189,28 @@ impl Document {
         Ok(None)
     }
 
+    /// Cambia el rect de un elemento de vídeo solo en esa escena. Puede salirse del lienzo, pero
+    /// sin valores absurdos.
+    pub fn set_item_rect(&mut self, scene: &str, source: &str, rect: Rect) -> Outcome {
+        let Rect { x, y, w, h } = rect;
+        if ![x, y, w, h].iter().all(|v| v.is_finite())
+            || !(w > 0.0 && w <= 10.0 && h > 0.0 && h <= 10.0)
+            || !(-10.0..=10.0).contains(&x)
+            || !(-10.0..=10.0).contains(&y)
+        {
+            return Err("Posición o tamaño fuera de rango".into());
+        }
+        let item = self
+            .scene_mut(scene)?
+            .items
+            .iter_mut()
+            .find(|i| i.source == source)
+            .ok_or("La fuente no está en la escena")?;
+        let slot = item.rect.as_mut().ok_or("La fuente no tiene imagen")?;
+        *slot = rect;
+        Ok(None)
+    }
+
     pub fn move_item(&mut self, scene: &str, source: &str, up: bool) -> Outcome {
         let items = &mut self.scene_mut(scene)?.items;
         if let Some(i) = items.iter().position(|i| i.source == source) {

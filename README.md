@@ -69,7 +69,7 @@ Para probar sin Twitch, un receptor local y un destino con servidor `rtmp://127.
 tools/rtmp-sink 19352 /tmp/tomate-rx
 ```
 
-Lo que el motor aún no hace aparece desactivado o no aparece: audio del escritorio, transiciones, offset de sincronía y estadísticas. El mezclador muestra el nivel de cada fuente tras su fader y el de la mezcla que se transmite (tira «Salida»). El panel superior es la vista previa del programa que entrega el motor; mientras no llegan frames (motor arrancando o caído) muestra un esquema de la escena.
+Lo que el motor aún no hace aparece desactivado o no aparece: audio del escritorio, transiciones, offset de sincronía y estadísticas. El mezclador muestra el nivel de cada fuente tras su fader y el de la mezcla que se transmite (tira «Salida»). El panel superior es la vista previa del programa que entrega el motor; mientras no llegan frames (motor arrancando o caído) muestra un esquema de la escena. En ella se seleccionan las fuentes con un clic (la misma selección que en la lista de fuentes), se mueven arrastrándolas por dentro y se redimensionan, con su proporción, con los tiradores de sus esquinas, que se quedan pegados al borde si la fuente se sale de la vista previa. Al moverlas o redimensionarlas se pegan a los bordes del lienzo y de las demás fuentes; con Ctrl pulsado van libres.
 
 ## Probar el motor sin UI
 

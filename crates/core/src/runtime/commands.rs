@@ -95,6 +95,11 @@ impl Core {
             Command::MoveItem { scene, source, up } => {
                 self.edit(|d| d.move_item(&scene, &source, up))
             }
+            Command::SetItemRect {
+                scene,
+                source,
+                rect,
+            } => self.edit(|d| d.set_item_rect(&scene, &source, rect)),
             Command::UpdateSource {
                 id,
                 name,

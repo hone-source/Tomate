@@ -17,7 +17,10 @@ use crate::labels;
 #[derive(Debug)]
 pub enum SourcesMsg {
     Snapshot(Arc<Snapshot>),
+    /// El usuario ha seleccionado una fila (o ninguna).
     Selected(Option<usize>),
+    /// Selección hecha en otro sitio (la vista previa); no se devuelve como salida.
+    Select(Option<Id>),
     Remove,
     Move {
         up: bool,
@@ -28,6 +31,12 @@ pub enum SourcesMsg {
     /// Abre las propiedades de una fuente.
     Properties(Id),
     PropertiesClosed,
+}
+
+#[derive(Debug)]
+pub enum SourcesOut {
+    /// Ha cambiado la fuente seleccionada, por el usuario o porque dejó de estar en la escena.
+    Selected(Option<Id>),
 }
 
 pub struct Sources {
@@ -46,7 +55,7 @@ pub struct Sources {
 impl Component for Sources {
     type Init = Rc<CoreLink>;
     type Input = SourcesMsg;
-    type Output = ();
+    type Output = SourcesOut;
     type CommandOutput = ();
 
     view! {
@@ -136,9 +145,39 @@ impl Component for Sources {
 
     fn update(&mut self, msg: SourcesMsg, sender: ComponentSender<Self>, root: &Self::Root) {
         match msg {
-            SourcesMsg::Snapshot(s) => self.sync(&s),
+            SourcesMsg::Snapshot(s) => {
+                let before = self.selected.clone();
+                self.sync(&s);
+                // La fuente seleccionada ya no está en la escena en programa.
+                if self.selected != before {
+                    let _ = sender.output(SourcesOut::Selected(self.selected.clone()));
+                }
+            }
             SourcesMsg::Selected(i) => {
-                self.selected = i.and_then(|i| self.rows.get(i)).map(|r| r.id.clone());
+                let id = i.and_then(|i| self.rows.get(i)).map(|r| r.id.clone());
+                // Solo un cambio real sale: así no rebota la selección que llega de fuera.
+                if id != self.selected {
+                    self.selected = id.clone();
+                    let _ = sender.output(SourcesOut::Selected(id));
+                }
+            }
+            SourcesMsg::Select(id) => {
+                let list = self.rows.widget();
+                match id
+                    .as_ref()
+                    .and_then(|id| self.rows.iter().position(|r| &r.id == id))
+                {
+                    Some(i) => {
+                        self.selected = id;
+                        if let Some(row) = list.row_at_index(i as i32) {
+                            list.select_row(Some(&row));
+                        }
+                    }
+                    None => {
+                        self.selected = None;
+                        list.unselect_all();
+                    }
+                }
             }
             SourcesMsg::Remove => {
                 if let Some(source) = self.selected.clone() {
