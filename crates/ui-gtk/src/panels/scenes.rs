@@ -406,7 +406,7 @@ impl FactoryComponent for SceneRow {
                 #[watch]
                 set_visible: self.program,
                 #[watch]
-                set_label: if self.live { "en vivo" } else { "en espera" },
+                set_label: if self.live { "Vivo" } else { "Espera" },
                 #[watch]
                 set_css_classes: &["pill", if self.live { "on-air" } else { "program" }],
             },
