@@ -76,7 +76,7 @@ impl Component for App {
 
     fn init_root() -> Self::Root {
         gtk::ApplicationWindow::builder()
-            .title("Tomate")
+            .title("Jito")
             .default_width(1360)
             .default_height(860)
             .build()
@@ -281,7 +281,7 @@ impl Component for App {
                 gtk::AboutDialog::builder()
                     .transient_for(root)
                     .modal(true)
-                    .program_name("Tomate")
+                    .program_name("Jito")
                     .version(env!("CARGO_PKG_VERSION"))
                     .comments("Transmisión en vivo para Linux/Wayland.")
                     .license_type(gtk::License::Gpl30)
@@ -337,7 +337,7 @@ fn header_bar() -> (gtk::HeaderBar, AppWidgets) {
     let header = gtk::HeaderBar::new();
     let titles = gtk::Box::new(gtk::Orientation::Vertical, 0);
     titles.set_valign(gtk::Align::Center);
-    let title = gtk::Label::new(Some("Tomate"));
+    let title = gtk::Label::new(Some("Jito"));
     title.add_css_class("title");
     let subtitle = gtk::Label::new(None);
     subtitle.add_css_class("subtitle");
