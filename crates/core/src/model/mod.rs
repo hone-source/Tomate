@@ -31,6 +31,9 @@ pub struct Document {
 pub struct Settings {
     pub schema_version: u32,
     pub canvas: Canvas,
+    /// Canal de Twitch del panel del chat (solo lectura, regla 16). No es un secreto.
+    #[serde(default)]
+    pub chat_channel: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -204,6 +207,7 @@ impl Default for Document {
                     height: 1080,
                     fps: 30,
                 },
+                chat_channel: None,
             },
             collection: Collection {
                 schema_version: SCHEMA_VERSION,
