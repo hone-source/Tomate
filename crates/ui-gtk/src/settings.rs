@@ -1,16 +1,19 @@
-//! Ajustes: lienzo, perfiles de codificación, destinos y canal del chat, en páginas con una barra
-//! lateral. Los cambios se aplican al momento. Con un destino transmitiendo, lo que no se puede cambiar en vivo
-//! (regla 8) se muestra bloqueado.
+//! Ajustes: lienzo, perfiles de codificación, destinos, canal del chat y cuenta de Twitch, en
+//! páginas con una barra lateral. Los cambios se aplican al momento. Con un destino transmitiendo,
+//! lo que no se puede cambiar en vivo (regla 8) se muestra bloqueado. Conectar la cuenta de Twitch
+//! rellena el canal y la stream key (regla 17).
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gtk::glib;
 use gtk::prelude::*;
+use gtk::{gio, glib};
 use relm4::factory::FactoryVecDeque;
 use relm4::prelude::*;
-use tomate_core::client::{Canvas, Command, Destination, Id, Profile, Snapshot};
+use tomate_core::client::{
+    Canvas, Command, Destination, Id, Profile, Snapshot, Twitch, TwitchConnection,
+};
 use tomate_protocol::engine::Secret;
 
 use crate::core_link::CoreLink;
@@ -42,11 +45,19 @@ pub enum SettingsMsg {
     Snapshot(Arc<Snapshot>),
     /// Vuelve a mostrar la ventana, en esa página si se indica.
     Present(Option<&'static str>),
+    /// Pasa a otra página sin volver a presentar la ventana.
+    ShowPage(&'static str),
     Resolution(u32),
     Fps(u32),
     AddDestination,
     ChatEdited(String),
     ApplyChat,
+    ConnectTwitch,
+    CancelTwitch,
+    ForgetTwitch,
+    /// Abre en el navegador del sistema la página donde se introduce el código (alternativa a la
+    /// ventana de Twitch de Jito; así no se inicia la sesión del chat).
+    OpenActivate,
 }
 
 #[derive(Debug)]
@@ -74,6 +85,7 @@ pub struct Settings {
     /// Texto que poner en el campo en la próxima actualización de la vista: el del núcleo cuando
     /// cambia o tras aplicar (así un canal rechazado vuelve atrás).
     chat_reset: Cell<Option<String>>,
+    twitch: Twitch,
 }
 
 #[relm4::component(pub)]
@@ -253,10 +265,18 @@ impl Component for Settings {
                                 set_orientation: gtk::Orientation::Vertical,
                                 set_spacing: 6,
                             },
-                            gtk::Button {
-                                set_label: "Añadir destino",
-                                set_halign: gtk::Align::Start,
-                                connect_clicked => SettingsMsg::AddDestination,
+                            gtk::Box {
+                                set_spacing: 6,
+
+                                gtk::Button {
+                                    set_label: "Añadir destino",
+                                    connect_clicked => SettingsMsg::AddDestination,
+                                },
+                                gtk::Button {
+                                    set_label: "Rellenar desde tu cuenta de Twitch…",
+                                    add_css_class: "flat",
+                                    connect_clicked => SettingsMsg::ShowPage("twitch"),
+                                },
                             },
                         },
                     },
@@ -301,6 +321,106 @@ impl Component for Settings {
                                 connect_clicked => SettingsMsg::ApplyChat,
                             },
                         },
+                        gtk::Button {
+                            set_label: "Rellenar desde tu cuenta de Twitch…",
+                            set_halign: gtk::Align::Start,
+                            add_css_class: "flat",
+                            connect_clicked => SettingsMsg::ShowPage("twitch"),
+                        },
+                        gtk::Label {
+                            set_label: "Al iniciar sesión con tu cuenta de Twitch, el chat queda listo para escribir.",
+                            set_xalign: 0.0,
+                            set_wrap: true,
+                            add_css_class: "caption",
+                            add_css_class: "dim-label",
+                        },
+                    },
+
+                    add_titled[Some("twitch"), "Cuenta de Twitch"] = &gtk::Box {
+                        set_orientation: gtk::Orientation::Vertical,
+                        set_spacing: 6,
+                        add_css_class: "dialog-content",
+
+                        gtk::Label {
+                            set_label: "Cuenta de Twitch",
+                            set_xalign: 0.0,
+                            add_css_class: "heading",
+                        },
+                        gtk::Label {
+                            set_label: "Un solo inicio de sesión: en la ventana de Twitch que se abre entras con tu cuenta y autorizas a Jito. Jito trae el nombre de tu canal para el chat y tu stream key para el destino de Twitch (que se crea si no hay ninguno) y los guarda (la key, en el almacén de secretos), y el chat queda con tu sesión para escribir hasta que la cierres. El acceso a la API no se guarda: se usa una vez y se revoca.",
+                            set_xalign: 0.0,
+                            set_wrap: true,
+                            add_css_class: "caption",
+                            add_css_class: "dim-label",
+                        },
+                        gtk::Label {
+                            set_xalign: 0.0,
+                            set_wrap: true,
+                            #[watch]
+                            set_label: &labels::twitch_status(&model.twitch),
+                        },
+                        gtk::Label {
+                            set_xalign: 0.0,
+                            set_selectable: true,
+                            add_css_class: "device-code",
+                            #[watch]
+                            set_visible: matches!(model.twitch.connection, TwitchConnection::Waiting { .. }),
+                            #[watch]
+                            set_label: match &model.twitch.connection {
+                                TwitchConnection::Waiting { user_code, .. } => user_code,
+                                _ => "",
+                            },
+                        },
+                        gtk::Box {
+                            set_spacing: 6,
+
+                            gtk::Button {
+                                add_css_class: "suggested-action",
+                                #[watch]
+                                set_visible: model.twitch.connection == TwitchConnection::Idle,
+                                #[watch]
+                                set_sensitive: model.twitch.available,
+                                #[watch]
+                                set_label: if model.twitch.account.is_some() {
+                                    "Volver a iniciar sesión"
+                                } else {
+                                    "Iniciar sesión con Twitch"
+                                },
+                                connect_clicked => SettingsMsg::ConnectTwitch,
+                            },
+                            gtk::Button {
+                                set_label: "Abrir en tu navegador",
+                                set_tooltip_text: Some("Si no puedes entrar en la ventana de Twitch de Jito: se conecta la cuenta, pero el chat no queda con tu sesión"),
+                                add_css_class: "flat",
+                                #[watch]
+                                set_visible: matches!(model.twitch.connection, TwitchConnection::Waiting { .. }),
+                                connect_clicked => SettingsMsg::OpenActivate,
+                            },
+                            gtk::Button {
+                                set_label: "Cancelar",
+                                #[watch]
+                                set_visible: model.twitch.connection != TwitchConnection::Idle,
+                                connect_clicked => SettingsMsg::CancelTwitch,
+                            },
+                            gtk::Button {
+                                set_label: "Olvidar la cuenta",
+                                set_tooltip_text: Some("El canal y la stream key se quedan"),
+                                add_css_class: "flat",
+                                #[watch]
+                                set_visible: model.twitch.connection == TwitchConnection::Idle
+                                    && model.twitch.account.is_some(),
+                                connect_clicked => SettingsMsg::ForgetTwitch,
+                            },
+                        },
+                        gtk::Label {
+                            set_label: "Esta compilación no tiene el Client ID de la aplicación de Twitch: ponlo en el código o en TOMATE_TWITCH_CLIENT_ID.",
+                            set_xalign: 0.0,
+                            set_wrap: true,
+                            add_css_class: "caption",
+                            add_css_class: "warning",
+                            #[watch]
+                            set_visible: !model.twitch.available,
+                        },
                     },
                 },
             },
@@ -333,6 +453,7 @@ impl Component for Settings {
             chat_channel: None,
             chat_text: String::new(),
             chat_reset: Cell::new(None),
+            twitch: Twitch::default(),
         };
         let profiles_box = model.profiles.widget();
         let destinations_box = model.destinations.widget();
@@ -344,11 +465,13 @@ impl Component for Settings {
 
     fn update(&mut self, msg: SettingsMsg, _: ComponentSender<Self>, root: &Self::Root) {
         match msg {
+            // La ventana de Twitch la abre el panel del chat, que sigue la conexión.
             SettingsMsg::Snapshot(s) => self.sync(&s),
             SettingsMsg::Present(page) => {
                 self.page.set(page);
                 root.present();
             }
+            SettingsMsg::ShowPage(page) => self.page.set(Some(page)),
             SettingsMsg::Resolution(i) => {
                 let s = self.link.snapshot();
                 if let Some(&(width, height)) = RESOLUTIONS.get(i as usize) {
@@ -381,6 +504,26 @@ impl Component for Settings {
                 self.chat_reset
                     .set(Some(self.chat_channel.clone().unwrap_or_default()));
             }
+            SettingsMsg::ConnectTwitch => {
+                self.link.send(Command::ConnectTwitch);
+                self.sync(&self.link.snapshot());
+            }
+            SettingsMsg::CancelTwitch => {
+                self.link.send(Command::CancelTwitch);
+                self.sync(&self.link.snapshot());
+            }
+            SettingsMsg::ForgetTwitch => {
+                self.link.send(Command::ForgetTwitch);
+                self.sync(&self.link.snapshot());
+            }
+            SettingsMsg::OpenActivate => {
+                if let TwitchConnection::Waiting {
+                    verification_uri, ..
+                } = &self.twitch.connection
+                {
+                    open_uri(root, verification_uri);
+                }
+            }
         }
     }
 
@@ -392,6 +535,15 @@ impl Component for Settings {
             chat_entry.set_text(&text);
         }
     }
+}
+
+/// Abre una página en el navegador del sistema (en Flatpak, por el portal OpenURI).
+fn open_uri(parent: &gtk::Window, uri: &str) {
+    gtk::UriLauncher::new(uri).launch(Some(parent), None::<&gio::Cancellable>, |r| {
+        if let Err(e) = r {
+            eprintln!("[tomate] abrir la página de Twitch: {e}");
+        }
+    });
 }
 
 impl Settings {
@@ -411,6 +563,7 @@ impl Settings {
                 .set(Some(self.chat_channel.clone().unwrap_or_default()));
         }
         self.live = s.is_live();
+        self.twitch = s.twitch.clone();
         self.resolution = index_of(&RESOLUTIONS, &(s.canvas.width, s.canvas.height));
         self.fps = index_of(&FPS, &s.canvas.fps);
         self.video_path = labels::video_path(s);

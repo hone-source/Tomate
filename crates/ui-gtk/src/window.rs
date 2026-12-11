@@ -55,6 +55,8 @@ pub struct App {
     _toasts: Controller<Toasts>,
     parts: Option<Parts>,
     settings: Option<Controller<Settings>>,
+    /// Botón de la cabecera que muestra u oculta el chat.
+    chat_toggle: Option<gtk::ToggleButton>,
 }
 
 #[derive(Debug)]
@@ -117,6 +119,7 @@ impl Component for App {
                     _toasts: toasts,
                     parts: None,
                     settings: None,
+                    chat_toggle: None,
                 };
                 return ComponentParts { model, widgets };
             }
@@ -259,6 +262,7 @@ impl Component for App {
             _toasts: toasts,
             parts: Some(parts),
             settings: None,
+            chat_toggle: Some(chat_toggle),
         };
         ComponentParts { model, widgets }
     }
@@ -275,7 +279,19 @@ impl Component for App {
                     parts.mixer.emit(MixerMsg::Levels(l));
                 }
             }
-            AppMsg::Snapshot(s) => self.snapshot = Some(s),
+            AppMsg::Snapshot(s) => {
+                // Con el primer canal (por ejemplo, al conectar la cuenta de Twitch) se muestra
+                // el chat.
+                let first_channel = s.chat_channel.is_some()
+                    && self
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|old| old.chat_channel.is_none());
+                if first_channel && let Some(toggle) = &self.chat_toggle {
+                    toggle.set_active(true);
+                }
+                self.snapshot = Some(s);
+            }
             AppMsg::Tick => {}
             AppMsg::GoLive => {
                 if link.snapshot().is_live() {
