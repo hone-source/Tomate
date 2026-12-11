@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gtk::prelude::*;
 use relm4::factory::FactoryVecDeque;
 use relm4::prelude::*;
-use tomate_core::client::{Activity, Command, Id, Snapshot, Source};
+use tomate_core::client::{Command, Id, Snapshot, Source};
 
 use super::add_source::{AddSource, AddSourceInit, AddSourceOut};
 use super::properties::{Properties, PropertiesInit};
@@ -245,7 +245,14 @@ impl Sources {
             .collect();
         let keys: Vec<String> = items
             .iter()
-            .map(|(_, src)| format!("{}\n{}\n{}", src.id, src.name, subtitle(src)))
+            .map(|(_, src)| {
+                format!(
+                    "{}\n{}\n{}",
+                    src.id,
+                    src.name,
+                    labels::source_kind(&src.kind)
+                )
+            })
             .collect();
         {
             let mut rows = self.rows.guard();
@@ -288,20 +295,6 @@ impl Sources {
     }
 }
 
-fn subtitle(src: &Source) -> String {
-    let mut parts = vec![
-        labels::source_kind(&src.kind).to_string(),
-        labels::source_detail(&src.kind),
-    ];
-    if src.activity != Activity::Always {
-        parts.push(labels::activity(src.activity).to_lowercase());
-    }
-    if let Some(status) = &src.status {
-        parts.push(status.clone());
-    }
-    parts.join(" · ")
-}
-
 pub struct RowInit {
     link: Rc<CoreLink>,
     scene: Id,
@@ -324,7 +317,8 @@ pub struct SourceRow {
     id: Id,
     name: String,
     icon: &'static str,
-    subtitle: String,
+    /// El tipo de fuente.
+    subtitle: &'static str,
     visible: bool,
 }
 
@@ -355,7 +349,7 @@ impl FactoryComponent for SourceRow {
                     set_ellipsize: gtk::pango::EllipsizeMode::End,
                 },
                 gtk::Label {
-                    set_label: &self.subtitle,
+                    set_label: self.subtitle,
                     set_xalign: 0.0,
                     set_ellipsize: gtk::pango::EllipsizeMode::End,
                     add_css_class: "caption",
@@ -397,7 +391,7 @@ impl FactoryComponent for SourceRow {
             link: init.link,
             scene: init.scene,
             icon: labels::source_icon(&src.kind),
-            subtitle: subtitle(&src),
+            subtitle: labels::source_kind(&src.kind),
             id: src.id,
             name: src.name,
             visible: true,
