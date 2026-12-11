@@ -13,7 +13,32 @@ use ashpd::desktop::PersistMode;
 use ashpd::desktop::Session;
 use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
 
-/// Captura de pantalla abierta. La sesión del portal vive mientras viva este valor.
+/// Qué se pide al portal: una pantalla o la ventana de una aplicación (sección 5). Cada fuente
+/// guarda su propio `restore_token`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureKind {
+    Screen,
+    Window,
+}
+
+impl CaptureKind {
+    /// Nombre con que se menciona en los avisos al usuario.
+    pub fn noun(self) -> &'static str {
+        match self {
+            CaptureKind::Screen => "pantalla",
+            CaptureKind::Window => "ventana",
+        }
+    }
+
+    fn source_type(self) -> SourceType {
+        match self {
+            CaptureKind::Screen => SourceType::MONITOR,
+            CaptureKind::Window => SourceType::WINDOW,
+        }
+    }
+}
+
+/// Captura de pantalla o de ventana abierta. La sesión del portal vive mientras viva este valor.
 pub struct ScreenCapture {
     pub node_id: u32,
     /// Remoto de PipeWire de la sesión.
@@ -25,10 +50,11 @@ pub struct ScreenCapture {
 }
 
 impl ScreenCapture {
-    /// Pide una pantalla al portal. Con `restore_token`, el portal puede reutilizar la selección
-    /// anterior sin mostrar el diálogo. `parent` es el identificador de la ventana de la UI
-    /// (`wayland:<handle>` o `x11:<xid>`) de la que cuelga el diálogo.
+    /// Pide una pantalla o una ventana al portal. Con `restore_token`, el portal puede reutilizar
+    /// la selección anterior sin mostrar el diálogo. `parent` es el identificador de la ventana de
+    /// la UI (`wayland:<handle>` o `x11:<xid>`) de la que cuelga el diálogo.
     pub fn open(
+        kind: CaptureKind,
         restore_token: Option<&str>,
         parent: Option<&str>,
     ) -> Result<ScreenCapture, String> {
@@ -46,7 +72,7 @@ impl ScreenCapture {
                     &session,
                     SelectSourcesOptions::default()
                         .set_cursor_mode(CursorMode::EMBEDDED)
-                        .set_sources(SourceType::MONITOR)
+                        .set_sources(kind.source_type())
                         .set_multiple(false)
                         .set_restore_token(restore_token)
                         .set_persist_mode(PersistMode::ExplicitlyRevoked),
@@ -62,7 +88,7 @@ impl ScreenCapture {
             let node_id = streams
                 .streams()
                 .first()
-                .ok_or("el portal no devolvió ninguna pantalla")?
+                .ok_or_else(|| format!("el portal no devolvió ninguna {}", kind.noun()))?
                 .pipe_wire_node_id();
             let restore_token = streams.restore_token().map(str::to_string);
             let remote = proxy

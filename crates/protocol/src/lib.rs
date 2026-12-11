@@ -9,7 +9,7 @@ pub mod wire;
 /// Versión del protocolo interno. El handshake exige igualdad exacta: todos los procesos se
 /// distribuyen juntos y no se mantiene compatibilidad entre versiones. Súbela con cada cambio de
 /// los mensajes.
-pub const PROTOCOL_VERSION: &str = concat!("tomate-ipc/4 (", env!("CARGO_PKG_VERSION"), ")");
+pub const PROTOCOL_VERSION: &str = concat!("tomate-ipc/6 (", env!("CARGO_PKG_VERSION"), ")");
 
 /// Intervalo entre latidos, en milisegundos.
 pub const HEARTBEAT_INTERVAL_MS: u64 = 1000;

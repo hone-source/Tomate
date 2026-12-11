@@ -95,6 +95,8 @@ pub struct Source {
 pub enum SourceKind {
     /// Pantalla elegida en el portal de captura.
     Screen,
+    /// Ventana de una aplicación, elegida en el portal de captura.
+    Window,
     /// Micrófono predeterminado de PipeWire.
     Microphone,
     /// Audio de una aplicación, elegida entre las que suenan ([`Snapshot::audio_apps`]).
@@ -104,17 +106,31 @@ pub enum SourceKind {
         width: u32,
         height: u32,
     },
+    /// Archivo de vídeo; con `looping` vuelve a empezar al terminar.
+    MediaFile { path: String, looping: bool },
+    /// Imagen fija o GIF animado.
+    Image { path: String },
 }
 
 impl SourceKind {
     pub fn has_video(&self) -> bool {
-        matches!(self, SourceKind::Screen | SourceKind::Browser { .. })
+        matches!(
+            self,
+            SourceKind::Screen
+                | SourceKind::Window
+                | SourceKind::Browser { .. }
+                | SourceKind::MediaFile { .. }
+                | SourceKind::Image { .. }
+        )
     }
 
     pub fn has_audio(&self) -> bool {
         matches!(
             self,
-            SourceKind::Microphone | SourceKind::AppAudio(_) | SourceKind::Browser { .. }
+            SourceKind::Microphone
+                | SourceKind::AppAudio(_)
+                | SourceKind::Browser { .. }
+                | SourceKind::MediaFile { .. }
         )
     }
 }
@@ -272,13 +288,20 @@ pub enum Command {
         source: Id,
         up: bool,
     },
+    /// Posición y tamaño de un elemento de vídeo en esa escena. Puede salirse del lienzo. La UI
+    /// conserva la proporción del elemento al redimensionarlo en la vista previa.
+    SetItemRect {
+        scene: Id,
+        source: Id,
+        rect: Rect,
+    },
     UpdateSource {
         id: Id,
         name: String,
         activity: Activity,
         kind: SourceKind,
     },
-    /// Vuelve a abrir el diálogo del portal para elegir otra pantalla.
+    /// Vuelve a abrir el diálogo del portal para elegir otra pantalla u otra ventana.
     ChooseScreen(Id),
     /// Orden imperativa de la sección 6.
     ReloadBrowser(Id),

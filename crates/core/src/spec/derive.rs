@@ -13,7 +13,7 @@ use crate::model::{Document, SourceDoc, SourceKindDoc};
 
 impl Document {
     /// Spec del motor que corresponde a este documento. `screens` da el node id de PipeWire de
-    /// cada pantalla con la sesión del portal abierta (0 si no la hay: el motor espera).
+    /// cada pantalla o ventana con la sesión del portal abierta (0 si no la hay: el motor espera).
     pub fn engine_spec(&self, screens: &HashMap<Id, u32>) -> EngineSpec {
         let canvas = self.settings.canvas;
         let sources = self
@@ -24,9 +24,12 @@ impl Document {
                 id: proto::Id(s.id.clone()),
                 rev: 0,
                 kind: match &s.kind {
-                    SourceKindDoc::Screen { .. } => proto::SourceKind::Screen {
-                        node_id: screens.get(&s.id).copied().unwrap_or(0),
-                    },
+                    // Para el motor, una ventana es una pantalla más (sección 5).
+                    SourceKindDoc::Screen { .. } | SourceKindDoc::Window { .. } => {
+                        proto::SourceKind::Screen {
+                            node_id: screens.get(&s.id).copied().unwrap_or(0),
+                        }
+                    }
                     SourceKindDoc::Microphone => proto::SourceKind::AudioCapture { target: None },
                     SourceKindDoc::AppAudio { binary, name } => proto::SourceKind::AppAudio {
                         app: AudioApp {
@@ -39,6 +42,13 @@ impl Document {
                         width: *width,
                         height: *height,
                     },
+                    SourceKindDoc::MediaFile { path, looping } => proto::SourceKind::MediaFile {
+                        path: path.clone(),
+                        looping: *looping,
+                    },
+                    SourceKindDoc::Image { path } => {
+                        proto::SourceKind::Image { path: path.clone() }
+                    }
                 },
                 activity: match s.activity {
                     Activity::Always => proto::Activity::Always,

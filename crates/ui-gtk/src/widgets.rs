@@ -33,6 +33,52 @@ pub fn note(text: &str) -> gtk::Label {
     l
 }
 
+/// Diálogo de archivos del sistema (en Flatpak, el portal) para elegir un vídeo. `chosen` recibe
+/// la ruta; si se cancela, no se llama.
+pub fn choose_video(parent: &gtk::Window, chosen: impl FnOnce(String) + 'static) {
+    choose_file(
+        parent,
+        "Elegir un archivo de vídeo",
+        "Vídeos",
+        "video/*",
+        chosen,
+    );
+}
+
+/// Como [`choose_video`], para una imagen fija o un GIF.
+pub fn choose_image(parent: &gtk::Window, chosen: impl FnOnce(String) + 'static) {
+    choose_file(parent, "Elegir una imagen", "Imágenes", "image/*", chosen);
+}
+
+fn choose_file(
+    parent: &gtk::Window,
+    title: &str,
+    kind: &str,
+    mime: &str,
+    chosen: impl FnOnce(String) + 'static,
+) {
+    let matching = gtk::FileFilter::new();
+    matching.set_name(Some(kind));
+    matching.add_mime_type(mime);
+    let all = gtk::FileFilter::new();
+    all.set_name(Some("Todos los archivos"));
+    all.add_pattern("*");
+    let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&matching);
+    filters.append(&all);
+    let dialog = gtk::FileDialog::builder()
+        .title(title)
+        .modal(true)
+        .filters(&filters)
+        .default_filter(&matching)
+        .build();
+    dialog.open(Some(parent), gtk::gio::Cancellable::NONE, move |res| {
+        if let Some(path) = res.ok().and_then(|f| f.path()) {
+            chosen(path.to_string_lossy().into_owned());
+        }
+    });
+}
+
 /// 3725 s → «01:02:05».
 pub fn hms(secs: f64) -> String {
     let s = secs as u64;

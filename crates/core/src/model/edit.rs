@@ -118,11 +118,17 @@ impl Document {
         let c = &mut self.collection;
         let id = new_id("fuente", c.sources.iter().map(|s| s.id.as_str()));
         let rect = default_rect(&kind);
+        // Un archivo solo se reproduce mientras se ve y vuelve a empezar al volver a verse; el
+        // resto de fuentes está siempre activa (tabla de la sección 5).
+        let activity = match kind {
+            SourceKindDoc::MediaFile { .. } => Activity::WhenVisible,
+            _ => Activity::Always,
+        };
         c.sources.push(SourceDoc {
             id: id.clone(),
             name,
             kind,
-            activity: Activity::Always,
+            activity,
             volume_db: 0.0,
             muted: false,
         });
@@ -135,7 +141,25 @@ impl Document {
     }
 
     pub fn add_existing(&mut self, scene: &str, source: &str) -> Outcome {
-        let rect = default_rect(&self.source_mut(source)?.kind);
+        let kind = self.source_mut(source)?.kind.clone();
+        // Una ventana, un vídeo o una imagen ya encajados a su tamaño conservan el rect que tienen
+        // en otra escena.
+        let current = matches!(
+            kind,
+            SourceKindDoc::Window { .. }
+                | SourceKindDoc::MediaFile { .. }
+                | SourceKindDoc::Image { .. }
+        )
+        .then(|| {
+            self.collection
+                .scenes
+                .iter()
+                .flat_map(|s| &s.items)
+                .find(|i| i.source == source)
+                .and_then(|i| i.rect)
+        })
+        .flatten();
+        let rect = current.or_else(|| default_rect(&kind));
         let sc = self.scene_mut(scene)?;
         if sc.items.iter().any(|i| i.source == source) {
             return Err("La fuente ya está en la escena".into());
@@ -165,6 +189,28 @@ impl Document {
         Ok(None)
     }
 
+    /// Cambia el rect de un elemento de vídeo solo en esa escena. Puede salirse del lienzo, pero
+    /// sin valores absurdos.
+    pub fn set_item_rect(&mut self, scene: &str, source: &str, rect: Rect) -> Outcome {
+        let Rect { x, y, w, h } = rect;
+        if ![x, y, w, h].iter().all(|v| v.is_finite())
+            || !(w > 0.0 && w <= 10.0 && h > 0.0 && h <= 10.0)
+            || !(-10.0..=10.0).contains(&x)
+            || !(-10.0..=10.0).contains(&y)
+        {
+            return Err("Posición o tamaño fuera de rango".into());
+        }
+        let item = self
+            .scene_mut(scene)?
+            .items
+            .iter_mut()
+            .find(|i| i.source == source)
+            .ok_or("La fuente no está en la escena")?;
+        let slot = item.rect.as_mut().ok_or("La fuente no tiene imagen")?;
+        *slot = rect;
+        Ok(None)
+    }
+
     pub fn move_item(&mut self, scene: &str, source: &str, up: bool) -> Outcome {
         let items = &mut self.scene_mut(scene)?.items;
         if let Some(i) = items.iter().position(|i| i.source == source) {
@@ -186,7 +232,8 @@ impl Document {
         let name = self.source_name(Some(id), name)?;
         let src = self.source_mut(id)?;
         src.kind = match (&src.kind, kind) {
-            (SourceKindDoc::Screen { .. }, SourceKind::Screen) => src.kind.clone(),
+            (SourceKindDoc::Screen { .. }, SourceKind::Screen)
+            | (SourceKindDoc::Window { .. }, SourceKind::Window) => src.kind.clone(),
             (SourceKindDoc::Microphone, SourceKind::Microphone) => SourceKindDoc::Microphone,
             (SourceKindDoc::AppAudio { .. }, SourceKind::AppAudio(app)) => {
                 SourceKindDoc::AppAudio {
@@ -208,6 +255,15 @@ impl Document {
                     height: *height,
                 }
             }
+            (SourceKindDoc::MediaFile { .. }, SourceKind::MediaFile { path, looping }) => {
+                SourceKindDoc::MediaFile {
+                    path: media_path(path)?,
+                    looping: *looping,
+                }
+            }
+            (SourceKindDoc::Image { .. }, SourceKind::Image { path }) => SourceKindDoc::Image {
+                path: media_path(path)?,
+            },
             _ => return Err("No se puede cambiar el tipo de una fuente".into()),
         };
         src.name = name;
@@ -239,6 +295,35 @@ impl Document {
         let (keep, gone): (Vec<_>, Vec<_>) = c.sources.drain(..).partition(|s| used(&s.id));
         c.sources = keep;
         gone
+    }
+
+    /// Encaja una fuente en todas sus escenas a su tamaño real en píxeles, reducida si no cabe en
+    /// el lienzo, con su proporción y centrada.
+    pub fn fit_to_size(&mut self, source: &str, width: u32, height: u32) -> Outcome {
+        if width == 0 || height == 0 {
+            return Ok(None);
+        }
+        let c = self.settings.canvas;
+        let (cw, ch) = (f64::from(c.width), f64::from(c.height));
+        let (w, h) = (f64::from(width), f64::from(height));
+        let scale = (cw / w).min(ch / h).min(1.0);
+        let (rw, rh) = (w * scale / cw, h * scale / ch);
+        let rect = Rect {
+            x: (1.0 - rw) / 2.0,
+            y: (1.0 - rh) / 2.0,
+            w: rw,
+            h: rh,
+        };
+        for item in self
+            .collection
+            .scenes
+            .iter_mut()
+            .flat_map(|s| &mut s.items)
+            .filter(|i| i.source == source)
+        {
+            item.rect = Some(rect);
+        }
+        Ok(None)
     }
 
     // ───────────────────────── Lienzo y perfiles ─────────────────────────
@@ -321,16 +406,44 @@ pub(crate) fn suggest_source_name<'a>(
 ) -> String {
     let base = match kind {
         SourceKind::Screen => "Pantalla".into(),
+        SourceKind::Window => "Ventana".into(),
         SourceKind::Microphone => "Micrófono".into(),
         SourceKind::AppAudio(app) => format!("Audio de {}", app.name),
         SourceKind::Browser { .. } => "Navegador".into(),
+        // El nombre del archivo, sin la extensión.
+        SourceKind::MediaFile { path, .. } => file_stem(path).unwrap_or_else(|| "Vídeo".into()),
+        SourceKind::Image { path } => file_stem(path).unwrap_or_else(|| "Imagen".into()),
     };
     unique_name(&base, existing)
 }
 
+fn file_stem(path: &str) -> Option<String> {
+    std::path::Path::new(path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Ruta de un archivo de vídeo o de imagen: absoluta, porque el motor no comparte el directorio de trabajo.
+pub(crate) fn media_path(path: &str) -> Result<String, String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("Falta el archivo".into());
+    }
+    if !std::path::Path::new(path).is_absolute() {
+        return Err("La ruta del archivo debe ser absoluta".into());
+    }
+    Ok(path.to_string())
+}
+
 fn default_rect(kind: &SourceKindDoc) -> Option<Rect> {
     let (x, y, w, h) = match kind {
-        SourceKindDoc::Screen { .. } => (0.0, 0.0, 1.0, 1.0),
+        // Una ventana, un vídeo o una imagen entran a lienzo completo; el núcleo los encaja cuando
+        // el motor da su tamaño.
+        SourceKindDoc::Screen { .. }
+        | SourceKindDoc::Window { .. }
+        | SourceKindDoc::MediaFile { .. }
+        | SourceKindDoc::Image { .. } => (0.0, 0.0, 1.0, 1.0),
         SourceKindDoc::Browser { .. } => (0.25, 0.25, 0.5, 0.5),
         SourceKindDoc::Microphone | SourceKindDoc::AppAudio { .. } => return None,
     };

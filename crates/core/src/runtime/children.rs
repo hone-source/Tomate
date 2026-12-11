@@ -60,6 +60,11 @@ impl Core {
             }
             ChildEvent::Message(EngineToCore::Capabilities(c)) => self.capabilities = Some(c),
             ChildEvent::Message(EngineToCore::AudioApps(apps)) => self.audio_apps = apps,
+            ChildEvent::Message(EngineToCore::SourceSize {
+                source,
+                width,
+                height,
+            }) => self.source_size(source.0, width, height),
             ChildEvent::Message(EngineToCore::Status(s)) => {
                 if s.state == ObjectState::Removed {
                     self.statuses.remove(&s.object);

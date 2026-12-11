@@ -92,12 +92,16 @@ impl Core {
     }
 
     pub(super) fn client_source(&self, s: &SourceDoc) -> Source {
-        let status = if s.kind.is_screen() && self.screens_pending.contains(&s.id) {
+        let capture = s.kind.capture();
+        let status = if capture.is_some() && self.screens_pending.contains(&s.id) {
             Some("esperando al portal".to_string())
-        } else if s.kind.is_screen() && !self.screens.contains_key(&s.id) {
+        } else if let Some(kind) = capture
+            && !self.screens.contains_key(&s.id)
+        {
+            let noun = kind.noun();
             Some(match self.screen_errors.get(&s.id) {
-                Some(e) => format!("sin pantalla ({e}); elígela en Propiedades"),
-                None => "sin pantalla; elígela en Propiedades".into(),
+                Some(e) => format!("sin {noun} ({e}); elígela en Propiedades"),
+                None => format!("sin {noun}; elígela en Propiedades"),
             })
         } else {
             match self

@@ -130,7 +130,7 @@ pub enum SourceKind {
     /// Tono sintético; `freq_hz` 0 es silencio. Para desarrollo.
     TestAudio { freq_hz: u32 },
     /// Pantalla por el portal. El núcleo entrega el remoto de PipeWire con
-    /// [`CoreToEngine::PipeWireRemote`] para esta misma fuente.
+    /// [`CoreToEngine::PipeWireRemote`] para esta misma fuente y este mismo nodo.
     Screen {
         #[serde(default)]
         node_id: u32,
@@ -150,13 +150,23 @@ pub enum SourceKind {
         width: u32,
         height: u32,
     },
+    /// Archivo de vídeo (vídeo y audio, si los tiene). Con `looping` vuelve al principio sin
+    /// hueco; sin él, al terminar suelta sus pads hasta que la fuente se vuelve a abrir.
+    MediaFile { path: String, looping: bool },
+    /// Imagen fija (PNG, JPEG, WebP) o GIF animado, que se repite sin fin. El motor la decodifica
+    /// entera al abrirla y entrega el cuadro que toca a la frecuencia del lienzo.
+    Image { path: String },
 }
 
 impl SourceKind {
     pub fn has_video(&self) -> bool {
         matches!(
             self,
-            SourceKind::TestVideo { .. } | SourceKind::Screen { .. } | SourceKind::Browser { .. }
+            SourceKind::TestVideo { .. }
+                | SourceKind::Screen { .. }
+                | SourceKind::Browser { .. }
+                | SourceKind::MediaFile { .. }
+                | SourceKind::Image { .. }
         )
     }
 
@@ -167,6 +177,7 @@ impl SourceKind {
                 | SourceKind::AudioCapture { .. }
                 | SourceKind::AppAudio { .. }
                 | SourceKind::Browser { .. }
+                | SourceKind::MediaFile { .. }
         )
     }
 }
@@ -312,9 +323,13 @@ pub enum CoreToEngine {
     },
     Heartbeat,
     ApplySpec(EngineSpec),
-    /// Remoto de PipeWire de una fuente de pantalla. Lleva un descriptor adjunto.
+    /// Remoto de PipeWire de una fuente de pantalla, con el node id de su sesión del portal. Lleva
+    /// un descriptor adjunto. Llega antes que el spec con ese nodo: el motor solo abre la captura
+    /// cuando el nodo del remoto y el del spec coinciden (otra sesión no ve el nodo de la anterior
+    /// y `pipewiresrc` bloquearía el hilo de control hasta fallar).
     PipeWireRemote {
         source: Id,
+        node_id: u32,
     },
     /// Stream key de un destino. El motor la olvida al deshabilitarlo o quitarlo.
     Credentials {
@@ -346,6 +361,13 @@ pub enum EngineToCore {
     /// Aplicaciones que tienen ahora algún stream de reproducción, sin duplicados y ordenadas.
     /// Se envía al arrancar y cada vez que cambia.
     AudioApps(Vec<AudioApp>),
+    /// Tamaño real de la imagen de una pantalla o una ventana, ya recortada a su zona válida. Se
+    /// envía con el primer frame y cada vez que cambia. Estado de ejecución: no se persiste.
+    SourceSize {
+        source: Id,
+        width: u32,
+        height: u32,
+    },
     /// Niveles de audio del último intervalo ([`LEVEL_INTERVAL_MS`]). Telemetría de ejecución:
     /// no es estado ni lleva revisión.
     Levels(Levels),

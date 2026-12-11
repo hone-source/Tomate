@@ -1,5 +1,5 @@
-//! Fuentes de pantalla: sesiones del portal de captura, abiertas en un hilo aparte porque el
-//! usuario puede tardar en elegir (sección 5).
+//! Fuentes de pantalla y de ventana: sesiones del portal de captura, abiertas en un hilo aparte
+//! porque el usuario puede tardar en elegir (sección 5).
 
 use std::thread;
 
@@ -8,12 +8,17 @@ use tomate_protocol::engine as proto;
 use super::{Core, Input, ScreenTarget};
 use crate::client::Id;
 use crate::model::{Document, SourceKindDoc};
-use crate::services::portal::ScreenCapture;
+use crate::services::portal::{CaptureKind, ScreenCapture};
 
 impl Core {
     /// Abre el portal en un hilo aparte: el usuario puede tardar en elegir.
-    pub(super) fn open_screen(&mut self, target: ScreenTarget, token: Option<String>) {
-        if let ScreenTarget::Existing { source } = &target {
+    pub(super) fn open_screen(
+        &mut self,
+        target: ScreenTarget,
+        kind: CaptureKind,
+        token: Option<String>,
+    ) {
+        if let ScreenTarget::Existing { source, .. } = &target {
             self.screens_pending.insert(source.clone());
             self.screen_errors.remove(source);
         }
@@ -21,7 +26,7 @@ impl Core {
         thread::Builder::new()
             .name("portal".into())
             .spawn(move || {
-                let result = ScreenCapture::open(token.as_deref(), parent.as_deref());
+                let result = ScreenCapture::open(kind, token.as_deref(), parent.as_deref());
                 let _ = input.send(Input::Screen { target, result });
             })
             .expect("lanzar el hilo del portal");
@@ -33,53 +38,57 @@ impl Core {
         result: Result<ScreenCapture, String>,
     ) {
         match (target, result) {
-            (ScreenTarget::New { scene, name }, Ok(cap)) => {
+            (ScreenTarget::New { scene, name, kind }, Ok(cap)) => {
                 let token = cap.restore_token.clone();
                 let added = {
                     let mut doc = self.doc.clone();
                     // Otra fuente pudo tomar el nombre mientras el portal estaba abierto.
                     let name = doc.free_source_name(&name);
-                    doc.add_source(
-                        &scene,
-                        SourceKindDoc::Screen {
-                            restore_token: token,
-                        },
-                        &name,
-                    )
-                    .map(|id| (id, doc))
+                    doc.add_source(&scene, SourceKindDoc::capture_with(kind, token), &name)
+                        .map(|id| (id, doc))
                 };
                 match added {
-                    Ok((id, doc)) => self.install_screen(id, cap, doc),
+                    Ok((id, doc)) => {
+                        // Entra a lienzo completo y se encaja cuando el motor da su tamaño.
+                        if kind == CaptureKind::Window {
+                            self.fit_pending.insert(id.clone());
+                        }
+                        self.install_screen(id, cap, doc);
+                    }
                     Err(e) => {
                         thread::spawn(move || cap.close());
-                        self.notice(format!("No se añadió la pantalla: {e}"));
+                        self.notice(format!("No se añadió la {}: {e}", kind.noun()));
                     }
                 }
             }
-            (ScreenTarget::New { .. }, Err(e)) => {
-                self.notice(format!("No se añadió la pantalla: {e}"));
+            (ScreenTarget::New { kind, .. }, Err(e)) => {
+                self.notice(format!("No se añadió la {}: {e}", kind.noun()));
             }
-            (ScreenTarget::Existing { source }, result) => {
+            (ScreenTarget::Existing { source, chosen }, result) => {
                 self.screens_pending.remove(&source);
-                let exists = self.doc.source(&source).is_some_and(|s| s.kind.is_screen());
-                match result {
-                    Ok(cap) if !exists => {
+                let kind = self.doc.source(&source).and_then(|s| s.kind.capture());
+                match (kind, result) {
+                    (None, Ok(cap)) => {
                         thread::spawn(move || cap.close());
                     }
-                    Ok(cap) => {
+                    (Some(kind), Ok(cap)) => {
                         let mut doc = self.doc.clone();
                         if let Ok(s) = doc.source_mut(&source) {
-                            s.kind = SourceKindDoc::Screen {
-                                restore_token: cap.restore_token.clone(),
-                            };
+                            s.kind = SourceKindDoc::capture_with(kind, cap.restore_token.clone());
+                        }
+                        // Otra ventana: se vuelve a encajar a la nueva. Al arrancar, con el
+                        // token, conserva el rect que tenía.
+                        if chosen && kind == CaptureKind::Window {
+                            self.fit_pending.insert(source.clone());
                         }
                         self.install_screen(source, cap, doc);
                     }
-                    Err(e) if exists => {
-                        self.notice(format!("Pantalla «{}»: {e}", self.source_name(&source)));
+                    (Some(kind), Err(e)) => {
+                        let name = self.source_name(&source);
+                        self.notice(format!("{} «{name}»: {e}", kind.noun()));
                         self.screen_errors.insert(source, e);
                     }
-                    Err(_) => {}
+                    (None, Err(_)) => {}
                 }
             }
         }
@@ -96,7 +105,8 @@ impl Core {
                 return;
             }
         };
-        self.host.set_remote(proto::Id(id.clone()), remote);
+        self.host
+            .set_remote(proto::Id(id.clone()), remote, cap.node_id);
         self.screen_errors.remove(&id);
         let old = self.screens.insert(id, cap);
         if let Err(e) = self.commit(doc) {
@@ -104,6 +114,18 @@ impl Core {
         }
         if let Some(old) = old {
             thread::spawn(move || old.close());
+        }
+    }
+
+    /// Tamaño real de la imagen de una pantalla o una ventana, según el motor. Una ventana recién
+    /// elegida se encaja a él en todas sus escenas; si después cambia de tamaño, el compositor
+    /// estira la imagen al rect del elemento (volver a encajarla queda pendiente).
+    pub(super) fn source_size(&mut self, source: Id, width: u32, height: u32) {
+        if !self.fit_pending.remove(&source) {
+            return;
+        }
+        if let Err(e) = self.edit(|d| d.fit_to_size(&source, width, height)) {
+            self.notice(e);
         }
     }
 

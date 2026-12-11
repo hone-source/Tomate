@@ -8,15 +8,15 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use relm4::prelude::*;
-use tomate_core::client::{Command, CoreEvent, ProcessState, Snapshot, SourceKind};
+use tomate_core::client::{Command, CoreEvent, Id, ProcessState, Snapshot, SourceKind};
 use tomate_core::{PreviewImage, PreviewSink};
 
 use crate::core_link::CoreLink;
 use crate::labels;
 use crate::panels::mixer::{Mixer, MixerMsg};
 use crate::panels::scenes::Scenes;
-use crate::panels::sources::Sources;
-use crate::preview::{Preview, PreviewInit};
+use crate::panels::sources::{Sources, SourcesMsg, SourcesOut};
+use crate::preview::{Preview, PreviewInit, PreviewMsg, PreviewOut};
 use crate::settings::{Settings, SettingsInit, SettingsMsg};
 use crate::toasts::Toasts;
 use crate::widgets::hms;
@@ -32,13 +32,17 @@ pub enum AppMsg {
     OpenSettings(Option<&'static str>),
     SettingsClosed,
     About,
+    /// Fuente seleccionada en la vista previa, para la lista de fuentes.
+    PreviewSelected(Option<Id>),
+    /// Fuente seleccionada en la lista, para la vista previa.
+    ListSelected(Option<Id>),
 }
 
 /// Paneles y vista previa; solo existen si el núcleo arrancó.
 struct Parts {
-    _preview: Controller<Preview>,
+    preview: Controller<Preview>,
     _scenes: Controller<Scenes>,
-    _sources: Controller<Sources>,
+    sources: Controller<Sources>,
     mixer: Controller<Mixer>,
 }
 
@@ -120,15 +124,22 @@ impl Component for App {
         });
 
         let parts = Parts {
-            _preview: Preview::builder()
+            preview: Preview::builder()
                 .launch(PreviewInit {
                     link: link.clone(),
                     slot,
                     wake: wake_rx,
                 })
-                .detach(),
+                .forward(sender.input_sender(), |out| match out {
+                    PreviewOut::Selected(id) => AppMsg::PreviewSelected(id),
+                }),
             _scenes: Scenes::builder().launch(link.clone()).detach(),
-            _sources: Sources::builder().launch(link.clone()).detach(),
+            sources: Sources::builder().launch(link.clone()).forward(
+                sender.input_sender(),
+                |out| match out {
+                    SourcesOut::Selected(id) => AppMsg::ListSelected(id),
+                },
+            ),
             mixer: Mixer::builder().launch(link.clone()).detach(),
         };
 
@@ -142,7 +153,7 @@ impl Component for App {
             .margin_bottom(4)
             .build();
         left.append(parts._scenes.widget());
-        left.append(parts._sources.widget());
+        left.append(parts.sources.widget());
 
         let docks = gtk::Box::builder()
             .orientation(gtk::Orientation::Horizontal)
@@ -158,7 +169,7 @@ impl Component for App {
 
         let right = gtk::Paned::builder()
             .orientation(gtk::Orientation::Vertical)
-            .start_child(parts._preview.widget())
+            .start_child(parts.preview.widget())
             .end_child(&docks)
             .shrink_start_child(false)
             .shrink_end_child(false)
@@ -254,6 +265,18 @@ impl Component for App {
                 }
             },
             AppMsg::SettingsClosed => self.settings = None,
+            // La selección es una sola en la UI: cada lado avisa al otro de lo que eligió el
+            // usuario, y lo que llega de fuera no se devuelve.
+            AppMsg::PreviewSelected(id) => {
+                if let Some(parts) = &self.parts {
+                    parts.sources.emit(SourcesMsg::Select(id));
+                }
+            }
+            AppMsg::ListSelected(id) => {
+                if let Some(parts) = &self.parts {
+                    parts.preview.emit(PreviewMsg::Select(id));
+                }
+            }
             AppMsg::About => {
                 gtk::AboutDialog::builder()
                     .transient_for(root)

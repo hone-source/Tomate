@@ -36,7 +36,9 @@ pub(super) fn build_pipeline(
              audio/x-raw,format=F32LE,rate=48000,channels=2 ! \
              audioconvert ! audioresample ! {AUDIO_CAPS} ! {APPSINK}"
         ),
-        SourceKind::Browser { .. } => unreachable!("las fuentes web no tienen pipeline propio"),
+        SourceKind::Browser { .. } | SourceKind::MediaFile { .. } | SourceKind::Image { .. } => {
+            unreachable!("las fuentes web, de vídeo y de imagen tienen su propio módulo")
+        }
     };
     let pipeline = gst::parse::launch(&desc)
         .map_err(|e| format!("pipeline de la fuente: {e}"))?
@@ -82,7 +84,10 @@ pub(super) fn build_pipeline(
                 src.set_property("target-object", t);
             }
         }
-        SourceKind::AppAudio { .. } | SourceKind::Browser { .. } => {}
+        SourceKind::AppAudio { .. }
+        | SourceKind::Browser { .. }
+        | SourceKind::MediaFile { .. }
+        | SourceKind::Image { .. } => {}
     }
     Ok(pipeline)
 }

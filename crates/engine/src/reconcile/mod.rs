@@ -39,8 +39,9 @@ pub(crate) struct Engine {
     sources: HashMap<Id, Source>,
     source_retry: HashMap<Id, Retry>,
     dests: HashMap<Id, DestHandle>,
-    /// Remotos de PipeWire de las fuentes de pantalla, entregados por el núcleo.
-    remotes: HashMap<Id, OwnedFd>,
+    /// Remotos de PipeWire de las fuentes de pantalla, entregados por el núcleo, con el node id
+    /// de su sesión.
+    remotes: HashMap<Id, (OwnedFd, u32)>,
     /// Stream keys de los destinos habilitados. Se olvidan al deshabilitarlos (regla 9).
     keys: HashMap<Id, Secret>,
     /// Enlace de medios con el browser-host, entregado por el núcleo.
@@ -95,6 +96,12 @@ impl Engine {
                 self.report(ObjectRef::Source(id), rev, app_state(linked));
             }
             Event::SourceFailed { id, rev, reason } => self.source_failed(id, rev, reason),
+            Event::SourceEnded { id, rev } => {
+                if self.sources.get(&id).is_some_and(|s| s.rev == rev) {
+                    let reason = "La reproducción terminó".to_string();
+                    self.report(ObjectRef::Source(id), rev, ObjectState::Waiting { reason });
+                }
+            }
             Event::WebState {
                 generation,
                 view,
@@ -195,7 +202,7 @@ impl Engine {
                 self.spec = Some(spec);
                 self.reconcile();
             }
-            CoreToEngine::PipeWireRemote { source } => {
+            CoreToEngine::PipeWireRemote { source, node_id } => {
                 let Some(fd) = fds.into_iter().next() else {
                     self.ctx.error(
                         Some(ObjectRef::Source(source)),
@@ -204,8 +211,9 @@ impl Engine {
                     );
                     return;
                 };
-                self.remotes.insert(source.clone(), fd);
-                // Una captura con el remoto anterior se reabre con el nuevo.
+                self.remotes.insert(source.clone(), (fd, node_id));
+                // Una captura con el remoto anterior se reabre con el nuevo, pero solo cuando el
+                // spec traiga su nodo: el remoto llega antes.
                 if let Some(s) = self.sources.remove(&source) {
                     s.stop(&self.ctx);
                 }

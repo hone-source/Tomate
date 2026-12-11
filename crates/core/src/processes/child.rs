@@ -335,11 +335,12 @@ fn attend<P: Protocol>(
             return Ok("cierre pedido por el núcleo".into());
         }
         match in_rx.recv_timeout(Duration::from_millis(200)) {
+            // Solo los latidos son señal de vida: salen del hilo vigilado del hijo, mientras que
+            // otros mensajes (los niveles de audio del motor, cada 50 ms) salen de hilos propios
+            // y ocultarían un hilo de control bloqueado (regla 6).
+            Ok(Incoming::Msg(msg)) if P::is_heartbeat(&msg) => last_seen = Instant::now(),
             Ok(Incoming::Msg(msg)) => {
-                last_seen = Instant::now();
-                if !P::is_heartbeat(&msg) {
-                    let _ = events.send(ChildEvent::Message(msg));
-                }
+                let _ = events.send(ChildEvent::Message(msg));
             }
             Ok(Incoming::Closed(r)) => return Ok(r),
             Err(mpsc::RecvTimeoutError::Timeout) => {}

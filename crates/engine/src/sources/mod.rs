@@ -4,7 +4,9 @@
 //!
 //! Las fuentes de GStreamer (prueba, pantalla, captura de audio) tienen un pipeline pequeño que
 //! entrega por `appsink`. Las fuentes web reciben los frames y el audio del browser-host por el
-//! enlace de medios ([`web`]).
+//! enlace de medios ([`web`]). Un archivo de vídeo tiene un pipeline propio con una rama de vídeo y
+//! otra de audio ([`file`]). Una imagen se decodifica fuera de GStreamer y la entrega un hilo
+//! propio ([`image`]).
 
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
@@ -14,17 +16,23 @@ use std::time::Instant;
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
-use tomate_protocol::engine::{Id, Rev, SourceKind, SourceSpec};
+use tomate_protocol::engine::{EngineToCore, Id, Rev, SourceKind, SourceSpec, VideoPath};
 
 use crate::ctx::{Ctx, Event, bus_error, log};
 use crate::production::Production;
 use crate::scene::Layout;
 
 use self::app_audio::NODE_PREFIX;
+use self::crop::Crop;
+use self::file::FileFeed;
+use self::image::ImageFeed;
 use self::pipeline::build_pipeline;
 use self::web::WebFeed;
 
 pub(crate) mod app_audio;
+mod crop;
+mod file;
+mod image;
 mod link;
 mod pipeline;
 pub(crate) mod web;
@@ -48,6 +56,8 @@ enum Feed {
         _remote: Option<OwnedFd>,
     },
     Web(Arc<WebFeed>),
+    File(FileFeed),
+    Image(ImageFeed),
 }
 
 impl Source {
@@ -71,6 +81,43 @@ impl Source {
                 rev: spec.rev,
                 started: Instant::now(),
                 feed: Feed::Web(feed),
+                links: vec![video, audio],
+                app_node: None,
+            });
+        }
+
+        if let SourceKind::Image { .. } = spec.kind {
+            // Como una página web oculta, suelta su pad mientras no se ve y no entrega nada.
+            let premultiplied = prod.path == VideoPath::Va;
+            let video = Link::new(prod, spec, layout, true, true, premultiplied);
+            let feed = ImageFeed::start(ctx, spec, prod, video.clone()).inspect_err(|_| {
+                video.close();
+            })?;
+            log(format!("fuente «{}» en marcha (rev {})", spec.id, spec.rev));
+            return Ok(Source {
+                id: spec.id.clone(),
+                rev: spec.rev,
+                started: Instant::now(),
+                feed: Feed::Image(feed),
+                links: vec![video],
+                app_node: None,
+            });
+        }
+
+        if let SourceKind::MediaFile { .. } = spec.kind {
+            let video = Link::new(prod, spec, layout, true, false, false);
+            let audio = Link::new(prod, spec, layout, false, false, false);
+            let feed = FileFeed::start(ctx, spec, prod.base_time, video.clone(), audio.clone())
+                .inspect_err(|_| {
+                    video.close();
+                    audio.close();
+                })?;
+            log(format!("fuente «{}» en marcha (rev {})", spec.id, spec.rev));
+            return Ok(Source {
+                id: spec.id.clone(),
+                rev: spec.rev,
+                started: Instant::now(),
+                feed: Feed::File(feed),
                 links: vec![video, audio],
                 app_node: None,
             });
@@ -128,12 +175,30 @@ impl Source {
             .and_then(|s| s.downcast::<gst_app::AppSink>().ok())
             .ok_or("fuente sin appsink")?;
         let l = link.clone();
+        // Las pantallas (y las ventanas, que para el motor son lo mismo) se recortan a su zona
+        // válida y anuncian su tamaño al núcleo.
+        let mut crop = matches!(spec.kind, SourceKind::Screen { .. }).then(Crop::default);
+        let (c, id) = (ctx.clone(), spec.id.clone());
         sink.set_callbacks(
             gst_app::AppSinkCallbacks::builder()
                 .new_sample(move |s| {
                     let sample = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
-                    if let (Some(buf), Some(caps)) = (sample.buffer_owned(), sample.caps()) {
-                        l.push(buf, caps);
+                    let (Some(buf), Some(caps)) = (sample.buffer(), sample.caps()) else {
+                        return Ok(gst::FlowSuccess::Ok);
+                    };
+                    match crop.as_mut().and_then(|cr| cr.apply(buf, caps)) {
+                        Some(out) => {
+                            if let Some((width, height)) = out.adopted {
+                                log(format!("fuente «{id}»: imagen de {width}x{height}"));
+                                c.send(&EngineToCore::SourceSize {
+                                    source: id.clone(),
+                                    width,
+                                    height,
+                                });
+                            }
+                            l.push(out.buffer, &out.caps);
+                        }
+                        None => l.push(buf.to_owned(), caps),
                     }
                     Ok(gst::FlowSuccess::Ok)
                 })
@@ -185,6 +250,8 @@ impl Source {
             }
             // Fuera del registro, el lector del enlace de medios ya no la encuentra.
             Feed::Web(feed) => feed.unregister(ctx),
+            Feed::File(feed) => feed.stop(),
+            Feed::Image(feed) => feed.stop(),
         }
         for l in &self.links {
             l.close();
