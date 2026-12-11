@@ -11,11 +11,17 @@ use crate::client::{Activity, Canvas, Id, Profile, Rect, SourceKind};
 use crate::services::portal::CaptureKind;
 
 mod edit;
-pub(crate) use edit::{media_path, suggest_source_name};
+pub(crate) use edit::suggest_source_name;
 pub mod persist;
 
 /// Servidor de Twitch que elige solo el más cercano.
 pub const TWITCH_INGEST: &str = "rtmp://live.twitch.tv/app";
+
+/// Tamaño de una fuente web: de 16×16 a 3840×2160, los mismos límites que los campos de
+/// Propiedades.
+const BROWSER_MIN: u32 = 16;
+const BROWSER_MAX_WIDTH: u32 = 3840;
+const BROWSER_MAX_HEIGHT: u32 = 2160;
 
 /// Versión de los tres archivos. Súbela y añade una migración en `persist` al cambiar el formato.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -104,6 +110,58 @@ pub enum SourceKindDoc {
 }
 
 impl SourceKindDoc {
+    /// Tipo que se guarda para el que pide la UI, ya validado: es la única validación de los tipos
+    /// de fuente, al crearlas y al editarlas. Una pantalla o una ventana salen sin
+    /// `restore_token`, que lo pone el portal.
+    pub fn from_client(kind: &SourceKind) -> Result<SourceKindDoc, String> {
+        Ok(match kind {
+            SourceKind::Screen => SourceKindDoc::Screen {
+                restore_token: None,
+            },
+            SourceKind::Window => SourceKindDoc::Window {
+                restore_token: None,
+            },
+            SourceKind::Microphone => SourceKindDoc::Microphone,
+            // El nombre se guarda tal cual, sin recortar: el motor lo compara con el que da
+            // PipeWire.
+            SourceKind::AppAudio(app) => {
+                if app.name.trim().is_empty() {
+                    return Err("Falta la aplicación".into());
+                }
+                SourceKindDoc::AppAudio {
+                    binary: app.binary.clone(),
+                    name: app.name.clone(),
+                }
+            }
+            SourceKind::Browser { url, width, height } => {
+                let url = url.trim();
+                if url.is_empty() {
+                    return Err("La URL no puede estar vacía".into());
+                }
+                if !(BROWSER_MIN..=BROWSER_MAX_WIDTH).contains(width)
+                    || !(BROWSER_MIN..=BROWSER_MAX_HEIGHT).contains(height)
+                {
+                    return Err(format!(
+                        "Tamaño fuera de rango ({BROWSER_MIN}×{BROWSER_MIN} a \
+                         {BROWSER_MAX_WIDTH}×{BROWSER_MAX_HEIGHT})"
+                    ));
+                }
+                SourceKindDoc::Browser {
+                    url: url.to_string(),
+                    width: *width,
+                    height: *height,
+                }
+            }
+            SourceKind::MediaFile { path, looping } => SourceKindDoc::MediaFile {
+                path: media_path(path)?,
+                looping: *looping,
+            },
+            SourceKind::Image { path } => SourceKindDoc::Image {
+                path: media_path(path)?,
+            },
+        })
+    }
+
     pub fn to_client(&self) -> SourceKind {
         match self {
             SourceKindDoc::Screen { .. } => SourceKind::Screen,
@@ -160,6 +218,54 @@ impl SourceKindDoc {
     pub fn is_browser(&self) -> bool {
         matches!(self, SourceKindDoc::Browser { .. })
     }
+
+    /// Tiene imagen: ocupa un rect en las escenas.
+    pub fn has_video(&self) -> bool {
+        match self {
+            SourceKindDoc::Screen { .. }
+            | SourceKindDoc::Window { .. }
+            | SourceKindDoc::Browser { .. }
+            | SourceKindDoc::MediaFile { .. }
+            | SourceKindDoc::Image { .. } => true,
+            SourceKindDoc::Microphone | SourceKindDoc::AppAudio { .. } => false,
+        }
+    }
+
+    /// Se encaja a su tamaño real: entra a lienzo completo, el núcleo la encaja en cuanto el motor
+    /// anuncia su tamaño (`SourceSize`) y, al añadirla a otra escena, conserva el rect que ya
+    /// tiene. Una pantalla se queda a lienzo completo.
+    pub fn fits_to_size(&self) -> bool {
+        match self {
+            SourceKindDoc::Window { .. }
+            | SourceKindDoc::MediaFile { .. }
+            | SourceKindDoc::Image { .. } => true,
+            SourceKindDoc::Screen { .. }
+            | SourceKindDoc::Microphone
+            | SourceKindDoc::AppAudio { .. }
+            | SourceKindDoc::Browser { .. } => false,
+        }
+    }
+
+    /// Ruta de un vídeo o una imagen.
+    pub fn file_path(&self) -> Option<&str> {
+        match self {
+            SourceKindDoc::MediaFile { path, .. } | SourceKindDoc::Image { path } => Some(path),
+            _ => None,
+        }
+    }
+}
+
+/// Ruta de un archivo de vídeo o de imagen: absoluta, porque el motor no comparte el directorio de
+/// trabajo.
+fn media_path(path: &str) -> Result<String, String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("Falta el archivo".into());
+    }
+    if !std::path::Path::new(path).is_absolute() {
+        return Err("La ruta del archivo debe ser absoluta".into());
+    }
+    Ok(path.to_string())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
