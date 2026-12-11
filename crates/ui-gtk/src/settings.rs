@@ -1,5 +1,5 @@
-//! Ajustes: lienzo, perfiles de codificación y destinos, en páginas con una barra lateral. Los
-//! cambios se aplican al momento. Con un destino transmitiendo, lo que no se puede cambiar en vivo
+//! Ajustes: lienzo, perfiles de codificación, destinos y canal del chat, en páginas con una barra
+//! lateral. Los cambios se aplican al momento. Con un destino transmitiendo, lo que no se puede cambiar en vivo
 //! (regla 8) se muestra bloqueado.
 
 use std::cell::Cell;
@@ -45,6 +45,8 @@ pub enum SettingsMsg {
     Resolution(u32),
     Fps(u32),
     AddDestination,
+    ChatEdited(String),
+    ApplyChat,
 }
 
 #[derive(Debug)]
@@ -66,6 +68,12 @@ pub struct Settings {
     destination_ids: Vec<Id>,
     /// Página que mostrar en la próxima actualización de la vista.
     page: Cell<Option<&'static str>>,
+    /// Canal del chat según el núcleo, y texto del campo mientras se edita.
+    chat_channel: Option<String>,
+    chat_text: String,
+    /// Texto que poner en el campo en la próxima actualización de la vista: el del núcleo cuando
+    /// cambia o tras aplicar (así un canal rechazado vuelve atrás).
+    chat_reset: Cell<Option<String>>,
 }
 
 #[relm4::component(pub)]
@@ -252,6 +260,48 @@ impl Component for Settings {
                             },
                         },
                     },
+
+                    add_titled[Some("chat"), "Chat"] = &gtk::Box {
+                        set_orientation: gtk::Orientation::Vertical,
+                        set_spacing: 6,
+                        add_css_class: "dialog-content",
+
+                        gtk::Label {
+                            set_label: "Chat de Twitch",
+                            set_xalign: 0.0,
+                            add_css_class: "heading",
+                        },
+                        gtk::Label {
+                            set_label: "Se muestra en el panel de la derecha, solo de lectura: no se inicia sesión ni se guarda nada. No sale en la emisión.",
+                            set_xalign: 0.0,
+                            set_wrap: true,
+                            add_css_class: "caption",
+                            add_css_class: "dim-label",
+                        },
+                        gtk::Grid {
+                            set_row_spacing: 4,
+                            set_column_spacing: 8,
+
+                            attach[0, 0, 1, 1] = &gtk::Label {
+                                set_label: "Canal",
+                                set_xalign: 1.0,
+                                add_css_class: "field-label",
+                            },
+                            #[name = "chat_entry"]
+                            attach[1, 0, 1, 1] = &gtk::Entry {
+                                set_hexpand: true,
+                                set_placeholder_text: Some("Nombre del canal, como en twitch.tv/nombre"),
+                                connect_changed[sender] => move |e| {
+                                    let _ = sender.input_sender().send(SettingsMsg::ChatEdited(e.text().into()));
+                                },
+                                connect_activate => SettingsMsg::ApplyChat,
+                            },
+                            attach[2, 0, 1, 1] = &gtk::Button {
+                                set_label: "Aplicar",
+                                connect_clicked => SettingsMsg::ApplyChat,
+                            },
+                        },
+                    },
                 },
             },
         }
@@ -280,6 +330,9 @@ impl Component for Settings {
                 .detach(),
             destination_ids: Vec::new(),
             page: Cell::new(page),
+            chat_channel: None,
+            chat_text: String::new(),
+            chat_reset: Cell::new(None),
         };
         let profiles_box = model.profiles.widget();
         let destinations_box = model.destinations.widget();
@@ -315,12 +368,28 @@ impl Component for Settings {
             SettingsMsg::AddDestination => {
                 self.link.send(Command::AddDestination);
             }
+            SettingsMsg::ChatEdited(text) => self.chat_text = text,
+            SettingsMsg::ApplyChat => {
+                let text = self.chat_text.trim();
+                if Some(text) != self.chat_channel.as_deref() {
+                    let channel = (!text.is_empty()).then(|| text.to_string());
+                    self.link.send(Command::SetChatChannel(channel));
+                }
+                // Refleja lo que el núcleo aceptó, ya normalizado, o vuelve a su valor.
+                let s = self.link.snapshot();
+                self.sync(&s);
+                self.chat_reset
+                    .set(Some(self.chat_channel.clone().unwrap_or_default()));
+            }
         }
     }
 
     fn post_view() {
         if let Some(page) = model.page.take() {
             stack.set_visible_child_name(page);
+        }
+        if let Some(text) = model.chat_reset.take() {
+            chat_entry.set_text(&text);
         }
     }
 }
@@ -336,6 +405,11 @@ impl Settings {
     }
 
     fn sync(&mut self, s: &Snapshot) {
+        if s.chat_channel != self.chat_channel {
+            self.chat_channel = s.chat_channel.clone();
+            self.chat_reset
+                .set(Some(self.chat_channel.clone().unwrap_or_default()));
+        }
         self.live = s.is_live();
         self.resolution = index_of(&RESOLUTIONS, &(s.canvas.width, s.canvas.height));
         self.fps = index_of(&FPS, &s.canvas.fps);

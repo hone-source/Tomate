@@ -17,3 +17,4 @@ tomate-core.workspace = true
 gtk.workspace = true
 relm4.workspace = true
 gdk-wayland.workspace = true
+webkit6.workspace = true
