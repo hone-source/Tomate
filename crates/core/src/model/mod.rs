@@ -14,6 +14,9 @@ mod edit;
 pub(crate) use edit::{media_path, suggest_source_name};
 pub mod persist;
 
+/// Servidor de Twitch que elige solo el más cercano.
+pub const TWITCH_INGEST: &str = "rtmp://live.twitch.tv/app";
+
 /// Versión de los tres archivos. Súbela y añade una migración en `persist` al cambiar el formato.
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -34,6 +37,10 @@ pub struct Settings {
     /// Canal de Twitch del panel del chat (solo lectura, regla 16). No es un secreto.
     #[serde(default)]
     pub chat_channel: Option<String>,
+    /// Cuenta de Twitch de la que se trajeron el canal y la stream key (regla 17). Solo el nombre
+    /// que se muestra: no hay ninguna sesión guardada.
+    #[serde(default)]
+    pub twitch_account: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -208,6 +215,7 @@ impl Default for Document {
                     fps: 30,
                 },
                 chat_channel: None,
+                twitch_account: None,
             },
             collection: Collection {
                 schema_version: SCHEMA_VERSION,
@@ -233,7 +241,7 @@ impl Default for Document {
                 destinations: vec![DestinationDoc {
                     id: "destino-1".into(),
                     name: "Twitch".into(),
-                    url: "rtmp://live.twitch.tv/app".into(),
+                    url: TWITCH_INGEST.into(),
                     profile: "perfil-1".into(),
                     key_ref: None,
                 }],
@@ -249,6 +257,14 @@ impl Document {
 
     pub fn destination(&self, id: &str) -> Option<&DestinationDoc> {
         self.profiles.destinations.iter().find(|d| d.id == id)
+    }
+
+    /// Primer destino cuyo servidor es de Twitch.
+    pub fn twitch_destination(&self) -> Option<&DestinationDoc> {
+        self.profiles
+            .destinations
+            .iter()
+            .find(|d| is_twitch_url(&d.url))
     }
 
     pub fn source_mut(&mut self, id: &str) -> Result<&mut SourceDoc, String> {
@@ -314,6 +330,19 @@ impl Document {
             }
         }
     }
+}
+
+/// El host de la URL es de Twitch: `twitch.tv` o sus ingestas (`*.contribute.live-video.net`).
+fn is_twitch_url(url: &str) -> bool {
+    let rest = url.trim().split_once("://").map_or("", |(_, r)| r);
+    let host = rest
+        .split(['/', ':', '?'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    host == "twitch.tv"
+        || host.ends_with(".twitch.tv")
+        || host.ends_with(".contribute.live-video.net")
 }
 
 /// Nombre automático de un perfil según su altura («720p»). Un nombre con esa forma se considera

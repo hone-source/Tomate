@@ -39,6 +39,12 @@ ashpd = { version = "0.14.3", default-features = false, features = ["async-io", 
 image = { version = "0.25", default-features = false, features = ["gif", "png", "jpeg", "webp"] }
 # Socketpair y SCM_RIGHTS de los canales internos. Apache-2.0 o MIT.
 rustix = { version = "1", features = ["std", "net", "fs", "time", "stdio"] }
+# Solo el núcleo: API de Twitch para conectar la cuenta (regla 17). HTTP bloqueante en el hilo del
+# servicio. ureq es MIT o Apache-2.0; rustls, Apache-2.0, MIT o ISC; ring, Apache-2.0 e ISC;
+# rustls-platform-verifier, MIT o Apache-2.0. Sin `webpki-roots` (CDLA-Permissive-2.0, de
+# compatibilidad dudosa con la GPLv3): se usan los certificados del sistema.
+ureq = { version = "3.5", default-features = false, features = ["rustls-no-provider", "platform-verifier", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 # Solo el crate `ui-gtk`. MIT (enlaza GTK 4.24 del SDK, LGPL-2.1+).
 gtk = { package = "gtk4", version = "0.11.5", features = ["v4_24"] }

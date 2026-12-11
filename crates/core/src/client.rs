@@ -35,6 +35,8 @@ pub struct Snapshot {
     pub audio_apps: Vec<AudioApp>,
     /// Canal de Twitch del panel del chat.
     pub chat_channel: Option<String>,
+    /// Cuenta de Twitch que rellena el canal y la stream key (regla 17).
+    pub twitch: Twitch,
 }
 
 impl Snapshot {
@@ -226,6 +228,32 @@ pub enum DestState {
     },
 }
 
+/// Cuenta de Twitch. Conectarla trae el canal del chat y la stream key del destino de Twitch; no
+/// queda ninguna sesión guardada (regla 17).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Twitch {
+    /// Hay Client ID de la aplicación: se puede conectar la cuenta.
+    pub available: bool,
+    /// Cuenta de la que se trajeron los datos la última vez.
+    pub account: Option<String>,
+    pub connection: TwitchConnection,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum TwitchConnection {
+    #[default]
+    Idle,
+    /// Pidiendo el código a Twitch.
+    Requesting,
+    /// Esperando a que el usuario autorice a Jito en `verification_uri` (la UI la abre en su
+    /// ventana de Twitch, con el código ya puesto, o en el navegador del sistema).
+    /// El código no es un token: solo vale junto al código de dispositivo, que no sale del núcleo.
+    Waiting {
+        user_code: String,
+        verification_uri: String,
+    },
+}
+
 /// Estado de un proceso hijo (motor o browser-host).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProcessState {
@@ -318,6 +346,13 @@ pub enum Command {
     SetCanvas(Canvas),
     /// Canal de Twitch del panel del chat; `None` o vacío lo quita.
     SetChatChannel(Option<String>),
+    /// Conecta la cuenta de Twitch: el núcleo pide un código, espera a que el usuario autorice a
+    /// Jito con él y guarda el canal y la stream key. Una conexión en curso empieza
+    /// de nuevo.
+    ConnectTwitch,
+    CancelTwitch,
+    /// Olvida el nombre de la cuenta; el canal y la stream key se quedan.
+    ForgetTwitch,
     UpdateProfile(Profile),
     AddDestination,
     RemoveDestination(Id),

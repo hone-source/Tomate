@@ -151,6 +151,15 @@ impl Core {
             Command::SetMuted { source, muted } => self.edit(|d| d.set_muted(&source, muted)),
             Command::SetCanvas(c) => self.edit(|d| d.set_canvas(c)),
             Command::SetChatChannel(c) => self.edit(|d| d.set_chat_channel(c)),
+            Command::ConnectTwitch => self.connect_twitch(),
+            Command::CancelTwitch => {
+                self.cancel_twitch();
+                Ok(None)
+            }
+            Command::ForgetTwitch => self.edit(|d| {
+                d.settings.twitch_account = None;
+                Ok(None)
+            }),
             Command::UpdateProfile(p) => self.edit(|d| d.update_profile(p)),
             Command::AddDestination => self.edit(|d| d.add_destination()),
             Command::RemoveDestination(id) => self.remove_destination(&id),

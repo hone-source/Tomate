@@ -2,8 +2,8 @@
 //! la UI si no se puede aplicar.
 
 use super::{
-    DestinationDoc, Document, ItemDoc, Outcome, SceneDoc, SourceDoc, SourceKindDoc, auto_name,
-    is_auto_name,
+    DestinationDoc, Document, ItemDoc, Outcome, SceneDoc, SourceDoc, SourceKindDoc, TWITCH_INGEST,
+    auto_name, is_auto_name,
 };
 use crate::client::{Activity, Canvas, Id, Profile, Rect, SourceKind};
 
@@ -381,18 +381,33 @@ impl Document {
     // ───────────────────────── Destinos ─────────────────────────
 
     pub fn add_destination(&mut self) -> Outcome {
+        self.push_destination("Destino", "rtmp://");
+        Ok(None)
+    }
+
+    /// Destino de Twitch al que va la key de la cuenta conectada: el primero que ya apunta a
+    /// Twitch o, si no hay ninguno, uno nuevo con el servidor por defecto.
+    pub fn twitch_destination_id(&mut self) -> Id {
+        match self.twitch_destination() {
+            Some(d) => d.id.clone(),
+            None => self.push_destination("Twitch", TWITCH_INGEST),
+        }
+    }
+
+    /// Destino nuevo sin key, con el primer perfil.
+    fn push_destination(&mut self, name: &str, url: &str) -> Id {
         let p = &mut self.profiles;
-        let name = unique_name("Destino", p.destinations.iter().map(|d| d.name.as_str()));
+        let name = unique_name(name, p.destinations.iter().map(|d| d.name.as_str()));
         let id = new_id("destino", p.destinations.iter().map(|d| d.id.as_str()));
         let profile = p.profiles[0].id.clone();
         p.destinations.push(DestinationDoc {
-            id,
+            id: id.clone(),
             name,
-            url: "rtmp://".into(),
+            url: url.into(),
             profile,
             key_ref: None,
         });
-        Ok(None)
+        id
     }
 
     pub fn update_destination(
