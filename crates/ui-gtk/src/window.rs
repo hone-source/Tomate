@@ -19,7 +19,7 @@ use crate::panels::mixer::{Mixer, MixerMsg};
 use crate::panels::scenes::Scenes;
 use crate::panels::sources::{Sources, SourcesMsg, SourcesOut};
 use crate::preview::{Preview, PreviewInit, PreviewMsg, PreviewOut};
-use crate::settings::{Settings, SettingsInit, SettingsMsg};
+use crate::settings::{Settings, SettingsInit, SettingsMsg, SettingsPage};
 use crate::toasts::Toasts;
 use crate::widgets::hms;
 
@@ -31,7 +31,7 @@ pub enum AppMsg {
     Tick,
     GoLive,
     StopConfirmed,
-    OpenSettings(Option<&'static str>),
+    OpenSettings(Option<SettingsPage>),
     SettingsClosed,
     About,
     /// Fuente seleccionada en la vista previa, para la lista de fuentes.
@@ -150,7 +150,7 @@ impl Component for App {
             _chat: Chat::builder()
                 .launch(link.clone())
                 .forward(sender.input_sender(), |out| match out {
-                    ChatOut::ChooseChannel => AppMsg::OpenSettings(Some("chat")),
+                    ChatOut::ChooseChannel => AppMsg::OpenSettings(Some(SettingsPage::Chat)),
                 }),
         };
 
