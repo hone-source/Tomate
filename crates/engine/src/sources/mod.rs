@@ -4,7 +4,8 @@
 //!
 //! Las fuentes de GStreamer (prueba, pantalla, captura de audio) tienen un pipeline pequeño que
 //! entrega por `appsink`. Las fuentes web reciben los frames y el audio del browser-host por el
-//! enlace de medios ([`web`]).
+//! enlace de medios ([`web`]). Un archivo de vídeo tiene un pipeline propio con una rama de vídeo y
+//! otra de audio ([`file`]).
 
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
@@ -22,11 +23,13 @@ use crate::scene::Layout;
 
 use self::app_audio::NODE_PREFIX;
 use self::crop::Crop;
+use self::file::FileFeed;
 use self::pipeline::build_pipeline;
 use self::web::WebFeed;
 
 pub(crate) mod app_audio;
 mod crop;
+mod file;
 mod link;
 mod pipeline;
 pub(crate) mod web;
@@ -50,6 +53,7 @@ enum Feed {
         _remote: Option<OwnedFd>,
     },
     Web(Arc<WebFeed>),
+    File(FileFeed),
 }
 
 impl Source {
@@ -73,6 +77,25 @@ impl Source {
                 rev: spec.rev,
                 started: Instant::now(),
                 feed: Feed::Web(feed),
+                links: vec![video, audio],
+                app_node: None,
+            });
+        }
+
+        if let SourceKind::MediaFile { .. } = spec.kind {
+            let video = Link::new(prod, spec, layout, true, false, false);
+            let audio = Link::new(prod, spec, layout, false, false, false);
+            let feed = FileFeed::start(ctx, spec, prod.base_time, video.clone(), audio.clone())
+                .inspect_err(|_| {
+                    video.close();
+                    audio.close();
+                })?;
+            log(format!("fuente «{}» en marcha (rev {})", spec.id, spec.rev));
+            return Ok(Source {
+                id: spec.id.clone(),
+                rev: spec.rev,
+                started: Instant::now(),
+                feed: Feed::File(feed),
                 links: vec![video, audio],
                 app_node: None,
             });
@@ -205,6 +228,7 @@ impl Source {
             }
             // Fuera del registro, el lector del enlace de medios ya no la encuentra.
             Feed::Web(feed) => feed.unregister(ctx),
+            Feed::File(feed) => feed.stop(),
         }
         for l in &self.links {
             l.close();

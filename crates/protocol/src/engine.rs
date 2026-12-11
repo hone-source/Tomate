@@ -150,13 +150,19 @@ pub enum SourceKind {
         width: u32,
         height: u32,
     },
+    /// Archivo de vídeo (vídeo y audio, si los tiene). Con `looping` vuelve al principio sin
+    /// hueco; sin él, al terminar suelta sus pads hasta que la fuente se vuelve a abrir.
+    MediaFile { path: String, looping: bool },
 }
 
 impl SourceKind {
     pub fn has_video(&self) -> bool {
         matches!(
             self,
-            SourceKind::TestVideo { .. } | SourceKind::Screen { .. } | SourceKind::Browser { .. }
+            SourceKind::TestVideo { .. }
+                | SourceKind::Screen { .. }
+                | SourceKind::Browser { .. }
+                | SourceKind::MediaFile { .. }
         )
     }
 
@@ -167,6 +173,7 @@ impl SourceKind {
                 | SourceKind::AudioCapture { .. }
                 | SourceKind::AppAudio { .. }
                 | SourceKind::Browser { .. }
+                | SourceKind::MediaFile { .. }
         )
     }
 }

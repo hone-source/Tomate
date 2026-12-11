@@ -118,11 +118,17 @@ impl Document {
         let c = &mut self.collection;
         let id = new_id("fuente", c.sources.iter().map(|s| s.id.as_str()));
         let rect = default_rect(&kind);
+        // Un archivo solo se reproduce mientras se ve y vuelve a empezar al volver a verse; el
+        // resto de fuentes está siempre activa (tabla de la sección 5).
+        let activity = match kind {
+            SourceKindDoc::MediaFile { .. } => Activity::WhenVisible,
+            _ => Activity::Always,
+        };
         c.sources.push(SourceDoc {
             id: id.clone(),
             name,
             kind,
-            activity: Activity::Always,
+            activity,
             volume_db: 0.0,
             muted: false,
         });
@@ -136,17 +142,21 @@ impl Document {
 
     pub fn add_existing(&mut self, scene: &str, source: &str) -> Outcome {
         let kind = self.source_mut(source)?.kind.clone();
-        // Una ventana ya encajada a su tamaño conserva el rect que tiene en otra escena.
-        let current = matches!(kind, SourceKindDoc::Window { .. })
-            .then(|| {
-                self.collection
-                    .scenes
-                    .iter()
-                    .flat_map(|s| &s.items)
-                    .find(|i| i.source == source)
-                    .and_then(|i| i.rect)
-            })
-            .flatten();
+        // Una ventana o un vídeo ya encajados a su tamaño conservan el rect que tienen en otra
+        // escena.
+        let current = matches!(
+            kind,
+            SourceKindDoc::Window { .. } | SourceKindDoc::MediaFile { .. }
+        )
+        .then(|| {
+            self.collection
+                .scenes
+                .iter()
+                .flat_map(|s| &s.items)
+                .find(|i| i.source == source)
+                .and_then(|i| i.rect)
+        })
+        .flatten();
         let rect = current.or_else(|| default_rect(&kind));
         let sc = self.scene_mut(scene)?;
         if sc.items.iter().any(|i| i.source == source) {
@@ -219,6 +229,12 @@ impl Document {
                     url: url.to_string(),
                     width: *width,
                     height: *height,
+                }
+            }
+            (SourceKindDoc::MediaFile { .. }, SourceKind::MediaFile { path, looping }) => {
+                SourceKindDoc::MediaFile {
+                    path: media_path(path)?,
+                    looping: *looping,
                 }
             }
             _ => return Err("No se puede cambiar el tipo de una fuente".into()),
@@ -367,14 +383,35 @@ pub(crate) fn suggest_source_name<'a>(
         SourceKind::Microphone => "Micrófono".into(),
         SourceKind::AppAudio(app) => format!("Audio de {}", app.name),
         SourceKind::Browser { .. } => "Navegador".into(),
+        // El nombre del archivo, sin la extensión.
+        SourceKind::MediaFile { path, .. } => std::path::Path::new(path)
+            .file_stem()
+            .map(|s| s.to_string_lossy().trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Vídeo".into()),
     };
     unique_name(&base, existing)
 }
 
+/// Ruta de un archivo de vídeo: absoluta, porque el motor no comparte el directorio de trabajo.
+pub(crate) fn media_path(path: &str) -> Result<String, String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("Falta el archivo".into());
+    }
+    if !std::path::Path::new(path).is_absolute() {
+        return Err("La ruta del archivo debe ser absoluta".into());
+    }
+    Ok(path.to_string())
+}
+
 fn default_rect(kind: &SourceKindDoc) -> Option<Rect> {
     let (x, y, w, h) = match kind {
-        // Una ventana entra a lienzo completo; el núcleo la encaja cuando el motor da su tamaño.
-        SourceKindDoc::Screen { .. } | SourceKindDoc::Window { .. } => (0.0, 0.0, 1.0, 1.0),
+        // Una ventana o un vídeo entran a lienzo completo; el núcleo los encaja cuando el motor da
+        // su tamaño.
+        SourceKindDoc::Screen { .. }
+        | SourceKindDoc::Window { .. }
+        | SourceKindDoc::MediaFile { .. } => (0.0, 0.0, 1.0, 1.0),
         SourceKindDoc::Browser { .. } => (0.25, 0.25, 0.5, 0.5),
         SourceKindDoc::Microphone | SourceKindDoc::AppAudio { .. } => return None,
     };

@@ -27,6 +27,11 @@ pub(crate) enum Event {
         rev: Rev,
         reason: String,
     },
+    /// Un archivo sin bucle llegó al final.
+    SourceEnded {
+        id: Id,
+        rev: Rev,
+    },
     /// El pipeline de producción publicó un error.
     ProductionFailed {
         generation: u64,

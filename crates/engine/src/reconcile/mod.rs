@@ -96,6 +96,12 @@ impl Engine {
                 self.report(ObjectRef::Source(id), rev, app_state(linked));
             }
             Event::SourceFailed { id, rev, reason } => self.source_failed(id, rev, reason),
+            Event::SourceEnded { id, rev } => {
+                if self.sources.get(&id).is_some_and(|s| s.rev == rev) {
+                    let reason = "La reproducción terminó".to_string();
+                    self.report(ObjectRef::Source(id), rev, ObjectState::Waiting { reason });
+                }
+            }
             Event::WebState {
                 generation,
                 view,

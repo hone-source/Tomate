@@ -11,7 +11,7 @@ use crate::client::{Activity, Canvas, Id, Profile, Rect, SourceKind};
 use crate::services::portal::CaptureKind;
 
 mod edit;
-pub(crate) use edit::suggest_source_name;
+pub(crate) use edit::{media_path, suggest_source_name};
 pub mod persist;
 
 /// Versión de los tres archivos. Súbela y añade una migración en `persist` al cambiar el formato.
@@ -81,6 +81,12 @@ pub enum SourceKindDoc {
         width: u32,
         height: u32,
     },
+    /// Archivo de vídeo. Dentro de Flatpak, la ruta es la del portal de documentos.
+    MediaFile {
+        path: String,
+        #[serde(default = "yes")]
+        looping: bool,
+    },
 }
 
 impl SourceKindDoc {
@@ -97,6 +103,10 @@ impl SourceKindDoc {
                 url: url.clone(),
                 width: *width,
                 height: *height,
+            },
+            SourceKindDoc::MediaFile { path, looping } => SourceKind::MediaFile {
+                path: path.clone(),
+                looping: *looping,
             },
         }
     }

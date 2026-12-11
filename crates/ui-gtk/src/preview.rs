@@ -24,6 +24,7 @@ const STALE: Duration = Duration::from_millis(1000);
 enum Style {
     Screen,
     Browser,
+    Video,
 }
 
 #[derive(Clone)]
@@ -278,6 +279,7 @@ fn items_for(s: &Snapshot) -> Vec<Item> {
             let style = match src.kind {
                 SourceKind::Screen | SourceKind::Window => Style::Screen,
                 SourceKind::Browser { .. } => Style::Browser,
+                SourceKind::MediaFile { .. } => Style::Video,
                 SourceKind::Microphone | SourceKind::AppAudio(_) => return None,
             };
             Some(Item {
@@ -364,6 +366,19 @@ fn draw_items(cr: &cairo::Context, w: f64, h: f64, items: &[Item]) -> Result<(),
                 cr.rectangle(x + 1.0, y + 1.0, iw - 2.0, ih - 2.0);
                 cr.stroke()?;
                 cr.set_dash(&[], 0.0);
+            }
+            Style::Video => {
+                cr.set_source_rgb(0.12, 0.12, 0.14);
+                cr.paint()?;
+                // Triángulo de reproducción en el centro.
+                let side = iw.min(ih) * 0.18;
+                let (cx, cy) = (x + iw / 2.0, y + ih / 2.0);
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.35);
+                cr.move_to(cx - side * 0.4, cy - side / 2.0);
+                cr.line_to(cx + side * 0.6, cy);
+                cr.line_to(cx - side * 0.4, cy + side / 2.0);
+                cr.close_path();
+                cr.fill()?;
             }
         }
         cr.restore()?;

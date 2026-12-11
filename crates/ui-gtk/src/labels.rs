@@ -11,6 +11,7 @@ pub fn source_kind(kind: &SourceKind) -> &'static str {
         SourceKind::Microphone => "Micrófono",
         SourceKind::AppAudio(_) => "Audio de aplicación",
         SourceKind::Browser { .. } => "Navegador",
+        SourceKind::MediaFile { .. } => "Archivo de vídeo",
     }
 }
 
@@ -21,6 +22,7 @@ pub fn source_icon(kind: &SourceKind) -> &'static str {
         SourceKind::Microphone => "audio-input-microphone-symbolic",
         SourceKind::AppAudio(_) => "audio-speakers-symbolic",
         SourceKind::Browser { .. } => "web-browser-symbolic",
+        SourceKind::MediaFile { .. } => "video-x-generic-symbolic",
     }
 }
 
@@ -31,7 +33,15 @@ pub fn source_detail(kind: &SourceKind) -> String {
         SourceKind::Microphone => "dispositivo predeterminado".into(),
         SourceKind::AppAudio(app) => app.name.clone(),
         SourceKind::Browser { width, height, .. } => format!("{width}×{height}"),
+        SourceKind::MediaFile { path, .. } => file_name(path),
     }
+}
+
+/// Nombre del archivo de una ruta, para mostrarlo sin los directorios.
+pub fn file_name(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
 pub fn activity(a: Activity) -> &'static str {

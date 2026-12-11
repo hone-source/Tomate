@@ -106,20 +106,28 @@ pub enum SourceKind {
         width: u32,
         height: u32,
     },
+    /// Archivo de vídeo; con `looping` vuelve a empezar al terminar.
+    MediaFile { path: String, looping: bool },
 }
 
 impl SourceKind {
     pub fn has_video(&self) -> bool {
         matches!(
             self,
-            SourceKind::Screen | SourceKind::Window | SourceKind::Browser { .. }
+            SourceKind::Screen
+                | SourceKind::Window
+                | SourceKind::Browser { .. }
+                | SourceKind::MediaFile { .. }
         )
     }
 
     pub fn has_audio(&self) -> bool {
         matches!(
             self,
-            SourceKind::Microphone | SourceKind::AppAudio(_) | SourceKind::Browser { .. }
+            SourceKind::Microphone
+                | SourceKind::AppAudio(_)
+                | SourceKind::Browser { .. }
+                | SourceKind::MediaFile { .. }
         )
     }
 }

@@ -10,7 +10,7 @@ use tomate_protocol::engine as proto;
 use super::{Core, SAVE_DELAY, ScreenTarget};
 use crate::client::{Command, Id, SourceKind};
 use crate::model::persist;
-use crate::model::{Document, Outcome, SourceKindDoc};
+use crate::model::{Document, Outcome, SourceKindDoc, media_path};
 use crate::services::portal::CaptureKind;
 use crate::spec::{Immutable, SpecError};
 
@@ -61,9 +61,18 @@ impl Core {
                     SourceKind::Browser { url, width, height } => {
                         SourceKindDoc::Browser { url, width, height }
                     }
+                    SourceKind::MediaFile { path, looping } => SourceKindDoc::MediaFile {
+                        path: media_path(&path)?,
+                        looping,
+                    },
                 };
-                self.edit(|d| d.add_source(&scene, kind, &name))
-                    .map(|_| None)
+                let fit = matches!(kind, SourceKindDoc::MediaFile { .. });
+                let id = self.edit(|d| d.add_source(&scene, kind, &name))?;
+                // Un vídeo entra a lienzo completo y se encaja cuando el motor da su tamaño.
+                if fit {
+                    self.fit_pending.insert(id);
+                }
+                Ok(None)
             }
             Command::AddExisting { scene, source } => {
                 self.edit(|d| d.add_existing(&scene, &source))
@@ -84,7 +93,21 @@ impl Core {
                 name,
                 activity,
                 kind,
-            } => self.edit(|d| d.update_source(&id, &name, activity, &kind)),
+            } => {
+                // Otro archivo se vuelve a encajar a su tamaño, como una ventana elegida de nuevo.
+                let refit = match (&kind, self.doc.source(&id).map(|s| &s.kind)) {
+                    (
+                        SourceKind::MediaFile { path, .. },
+                        Some(SourceKindDoc::MediaFile { path: old, .. }),
+                    ) => path.trim() != old,
+                    _ => false,
+                };
+                let out = self.edit(|d| d.update_source(&id, &name, activity, &kind))?;
+                if refit {
+                    self.fit_pending.insert(id);
+                }
+                Ok(out)
+            }
             Command::ChooseScreen(id) => {
                 let Some(kind) = self.doc.source(&id).and_then(|s| s.kind.capture()) else {
                     return Err("No es una fuente de pantalla ni de ventana".into());

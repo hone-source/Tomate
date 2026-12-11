@@ -42,6 +42,10 @@ impl Document {
                         width: *width,
                         height: *height,
                     },
+                    SourceKindDoc::MediaFile { path, looping } => proto::SourceKind::MediaFile {
+                        path: path.clone(),
+                        looping: *looping,
+                    },
                 },
                 activity: match s.activity {
                     Activity::Always => proto::Activity::Always,
