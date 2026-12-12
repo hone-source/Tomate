@@ -4,8 +4,15 @@
 //! El núcleo lo lanza con su canal de control como entrada estándar y lo supervisa; le entrega el
 //! enlace de medios con el motor, que declara las vistas y recibe frames y audio.
 
+mod audio;
+mod clock;
+mod control;
+mod engine_link;
+mod frames;
 mod handlers;
-mod link;
+mod log;
+mod outbox;
+mod ui_thread;
 mod views;
 
 use std::os::fd::OwnedFd;
@@ -14,12 +21,31 @@ use std::process::ExitCode;
 
 use cef::*;
 
-use crate::link::log;
+use crate::log::log;
+
+wrap_app! {
+    struct BrowserApp {}
+    impl App {
+        fn on_before_command_line_processing(
+            &self,
+            _process_type: Option<&CefString>,
+            command_line: Option<&mut CommandLine>,
+        ) {
+            if let Some(cl) = command_line {
+                // Las alertas reproducen audio y vídeo sin interacción del usuario.
+                cl.append_switch_with_value(
+                    Some(&CefString::from("autoplay-policy")),
+                    Some(&CefString::from("no-user-gesture-required")),
+                );
+            }
+        }
+    }
+}
 
 pub fn run() -> ExitCode {
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let args = args::Args::new();
-    let mut app = handlers::BrowserApp::new();
+    let mut app = BrowserApp::new();
     let ret = execute_process(
         Some(args.as_main_args()),
         Some(&mut app),
@@ -31,21 +57,22 @@ pub fn run() -> ExitCode {
     }
     let no_sandbox = std::env::args().skip(1).any(|a| a == "--no-sandbox");
 
-    let control = match take_stdin() {
+    let channel = match take_stdin() {
         Ok(fd) => fd,
         Err(e) => {
             log(format!("sin canal en la entrada estándar: {e}"));
             return ExitCode::from(1);
         }
     };
-    let (tx, rx) = match link::handshake(control) {
+    let (tx, rx) = match control::handshake(channel) {
         Ok(p) => p,
         Err(e) => {
             log(e);
             return ExitCode::from(2);
         }
     };
-    link::start(tx, rx);
+    outbox::start_sender();
+    control::start(tx, rx);
 
     let cache = cache_dir();
     let settings = Settings {

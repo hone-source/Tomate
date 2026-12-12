@@ -1,99 +1,22 @@
-//! Handlers de CEF de una vista: entregan frames, audio y estado de carga al motor a través del
-//! [`Outbox`](crate::link::Outbox), sin bloquearse nunca en el socket.
+//! Handlers de CEF de una vista: adaptan sus callbacks y entregan al motor los frames
+//! ([`frames`]), el audio ([`audio`]) y el estado de carga por el
+//! [`Outbox`](crate::outbox::Outbox), sin bloquearse nunca en el socket.
 
-use std::io::Write;
-use std::os::fd::{AsFd, BorrowedFd};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use cef::*;
-use tomate_protocol::browser::{
-    AudioPacket, BrowserToEngine, DRM_FORMAT_ABGR8888, DRM_FORMAT_ARGB8888, Frame as FrameMsg,
-    FrameMode, ViewState,
-};
+use tomate_protocol::browser::{BrowserToEngine, ViewState};
 
-use crate::link::{log, mono_ns, origin, shared};
+use crate::clock::mono_ns;
+use crate::log::{log, origin};
+use crate::outbox::outbox;
 use crate::views::{self, ViewShared};
-
-/// Formato de audio que se pide a CEF: el del mezclador del motor (`AUDIO_CAPS`).
-const AUDIO_RATE: i32 = 48_000;
-/// 10 ms por paquete.
-const AUDIO_FRAMES: i32 = 480;
-
-wrap_app! {
-    pub struct BrowserApp {}
-    impl App {
-        fn on_before_command_line_processing(
-            &self,
-            _process_type: Option<&CefString>,
-            command_line: Option<&mut CommandLine>,
-        ) {
-            if let Some(cl) = command_line {
-                // Las alertas reproducen audio y vídeo sin interacción del usuario.
-                cl.append_switch_with_value(
-                    Some(&CefString::from("autoplay-policy")),
-                    Some(&CefString::from("no-user-gesture-required")),
-                );
-            }
-        }
-    }
-}
+use crate::{audio, frames};
 
 fn paint_done(view: &ViewShared) {
     view.last_paint_ns.store(mono_ns(), Ordering::Relaxed);
     view.paints.fetch_add(1, Ordering::Relaxed);
-}
-
-fn frame_msg(view: &ViewShared, mode: FrameMode) -> FrameMsg {
-    FrameMsg {
-        view: view.id.clone(),
-        seq: view.seq.fetch_add(1, Ordering::Relaxed),
-        capture_ns: mono_ns(),
-        mode,
-        width: 0,
-        height: 0,
-        drm_format: DRM_FORMAT_ARGB8888,
-        modifier: 0,
-        stride: 0,
-        offset: 0,
-        size: 0,
-    }
-}
-
-thread_local! {
-    /// Buffer de conversión reutilizado entre frames (`on_paint` llega siempre en el hilo UI).
-    static STRAIGHT: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// BGRA con alfa premultiplicado (CEF) → BGRA con alfa directo.
-fn unpremultiply(src: &[u8], dst: &mut Vec<u8>) {
-    dst.clear();
-    dst.extend_from_slice(src);
-    for p in dst.as_chunks_mut::<4>().0 {
-        let a = p[3] as u32;
-        if a != 0 && a != 255 {
-            for c in &mut p[..3] {
-                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
-            }
-        }
-    }
-}
-
-/// Formato DRM de la textura de CEF. El enlace de medios lleva un solo plano por frame: una textura
-/// con planos auxiliares (compresión DCC o CCS de algunos modificadores) no se puede describir y
-/// se rechaza, igual que un formato que no sea BGRA ni RGBA.
-fn dmabuf_format(info: &AcceleratedPaintInfo) -> Result<u32, String> {
-    if info.plane_count != 1 {
-        return Err(format!(
-            "DMA-BUF de {} planos (modificador {:#018x}) no soportado",
-            info.plane_count, info.modifier
-        ));
-    }
-    match info.format.get_raw() {
-        f if f == ColorType::BGRA_8888.get_raw() => Ok(DRM_FORMAT_ARGB8888),
-        f if f == ColorType::RGBA_8888.get_raw() => Ok(DRM_FORMAT_ABGR8888),
-        f => Err(format!("DMA-BUF con formato de CEF {f} no soportado")),
-    }
 }
 
 wrap_render_handler! {
@@ -110,8 +33,7 @@ wrap_render_handler! {
             }
         }
 
-        // Plan B (modo `Shm`): los píxeles se copian a un memfd propio, sin reutilización, y con
-        // alfa directo: `compositor` (la ruta de CPU del motor) no mezcla alfa premultiplicado.
+        // Modo `Shm` (plan B, la ruta de CPU del motor).
         fn on_paint(
             &self,
             _browser: Option<&mut Browser>,
@@ -125,33 +47,19 @@ wrap_render_handler! {
                 return;
             }
             paint_done(&self.view);
-            let (w, h) = (width as u32, height as u32);
-            let len = w as usize * h as usize * 4;
-            // SAFETY: CEF garantiza un buffer BGRA de `width`×`height` durante la llamada.
-            let px = unsafe { std::slice::from_raw_parts(buffer, len) };
-            let Ok(fd) = rustix::fs::memfd_create("tomate-frame", rustix::fs::MemfdFlags::CLOEXEC)
-            else {
-                return;
-            };
-            let mut file = std::fs::File::from(fd);
-            let written = STRAIGHT.with_borrow_mut(|buf| {
-                unpremultiply(px, buf);
-                file.write_all(buf)
-            });
-            if written.is_err() {
+            // Sin enlace, el frame se descartaría al dejarlo en el `Outbox`.
+            if !outbox().linked() {
                 return;
             }
-            let mut msg = frame_msg(&self.view, FrameMode::Shm);
-            msg.width = w;
-            msg.height = h;
-            msg.stride = w * 4;
-            msg.size = len as u64;
-            shared().outbox.frame(msg, file.into());
+            let (w, h) = (width as u32, height as u32);
+            // SAFETY: CEF garantiza un buffer BGRA de `width`×`height` durante la llamada.
+            let px = unsafe { std::slice::from_raw_parts(buffer, w as usize * h as usize * 4) };
+            if let Some((msg, fd)) = frames::shm(&self.view, px, w, h) {
+                outbox().frame(msg, fd);
+            }
         }
 
-        // Modo `DmaBuf`: el descriptor de CEF solo vale durante la llamada y CEF recicla sus 4
-        // buffers en menos de un frame (spike 2): se envía un duplicado de inmediato y el motor
-        // copia el contenido al recibirlo.
+        // Modo `DmaBuf`.
         fn on_accelerated_paint(
             &self,
             _browser: Option<&mut Browser>,
@@ -164,32 +72,17 @@ wrap_render_handler! {
             }
             let Some(info) = info else { return };
             paint_done(&self.view);
-            let drm_format = match dmabuf_format(info) {
-                Ok(f) => f,
+            match frames::dmabuf(&self.view, info) {
+                Ok(Some((msg, fd))) => outbox().frame(msg, fd),
+                Ok(None) => {}
                 Err(reason) => {
                     // Mejor una fuente fallida con su motivo que una imagen corrupta. El motor la
                     // retira y reintenta; con el mismo modo volverá a fallar hasta que haya
                     // soporte (sección 5 de `docs/Arquitectura.md`).
                     self.view.failed.store(true, Ordering::Relaxed);
                     self.view.set_state(ViewState::Failed { reason });
-                    return;
                 }
-            };
-            let p = &info.planes[0];
-            // SAFETY: el descriptor es de CEF y sigue abierto durante esta llamada.
-            let fd = unsafe { BorrowedFd::borrow_raw(p.fd) };
-            let Ok(dup) = rustix::io::fcntl_dupfd_cloexec(fd.as_fd(), 3) else {
-                return;
-            };
-            let mut msg = frame_msg(&self.view, FrameMode::DmaBuf);
-            msg.drm_format = drm_format;
-            msg.width = info.extra.coded_size.width as u32;
-            msg.height = info.extra.coded_size.height as u32;
-            msg.modifier = info.modifier;
-            msg.stride = p.stride;
-            msg.offset = p.offset as u32;
-            msg.size = p.size;
-            shared().outbox.frame(msg, dup);
+            }
         }
     }
 }
@@ -203,9 +96,9 @@ wrap_audio_handler! {
             params: Option<&mut AudioParameters>,
         ) -> std::os::raw::c_int {
             if let Some(p) = params {
-                p.sample_rate = AUDIO_RATE;
+                p.sample_rate = audio::RATE as i32;
                 p.channel_layout = ChannelLayout::LAYOUT_STEREO;
-                p.frames_per_buffer = AUDIO_FRAMES;
+                p.frames_per_buffer = audio::FRAMES_PER_BUFFER as i32;
             }
             1
         }
@@ -216,7 +109,7 @@ wrap_audio_handler! {
             params: Option<&AudioParameters>,
             channels: std::os::raw::c_int,
         ) {
-            let rate = params.map_or(AUDIO_RATE, |p| p.sample_rate);
+            let rate = params.map_or(audio::RATE as i32, |p| p.sample_rate);
             self.view.audio_rate.store(rate as u32, Ordering::Relaxed);
             self.view.audio_channels.store(channels.max(1) as u32, Ordering::Relaxed);
             log(format!("vista «{}»: audio {rate} Hz, {channels} canales", self.view.id));
@@ -230,35 +123,15 @@ wrap_audio_handler! {
             pts: i64,
         ) {
             let capture_ns = mono_ns();
-            if data.is_null() || frames <= 0 {
-                return;
+            // SAFETY: CEF entrega un plano de `frames` muestras por cada canal que anunció en
+            // `on_audio_stream_started`.
+            if let Some(p) = unsafe { audio::packet(&self.view, data, frames, pts, capture_ns) } {
+                outbox().message(BrowserToEngine::Audio(p));
             }
-            let channels = self.view.audio_channels.load(Ordering::Relaxed) as usize;
-            let frames = frames as usize;
-            // CEF entrega un plano por canal; el motor espera muestras entrelazadas.
-            let mut samples = Vec::with_capacity(frames * channels * 4);
-            for f in 0..frames {
-                for c in 0..channels {
-                    // SAFETY: CEF entrega `channels` punteros a `frames` muestras cada uno.
-                    let s = unsafe {
-                        let plane = *data.add(c);
-                        if plane.is_null() { 0.0 } else { *plane.add(f) }
-                    };
-                    samples.extend_from_slice(&s.to_le_bytes());
-                }
-            }
-            shared().outbox.message(BrowserToEngine::Audio(AudioPacket {
-                view: self.view.id.clone(),
-                capture_ns,
-                cef_pts_ms: pts,
-                rate: self.view.audio_rate.load(Ordering::Relaxed),
-                channels: channels as u32,
-                samples,
-            }));
         }
 
         fn on_audio_stream_stopped(&self, _browser: Option<&mut Browser>) {
-            shared().outbox.message(BrowserToEngine::AudioStopped {
+            outbox().message(BrowserToEngine::AudioStopped {
                 view: self.view.id.clone(),
             });
         }

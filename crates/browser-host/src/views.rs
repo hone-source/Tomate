@@ -12,8 +12,11 @@ use cef::*;
 use tomate_protocol::browser::{BrowserToEngine, FrameMode, ViewSpec, ViewState};
 use tomate_protocol::engine::Id;
 
-use crate::handlers;
-use crate::link::{Command, log, mono_ns, origin, shared};
+use crate::clock::mono_ns;
+use crate::log::{log, origin};
+use crate::outbox::outbox;
+use crate::ui_thread::{self, Command};
+use crate::{audio, handlers};
 
 /// Periodo del tick del hilo UI.
 const TICK_MS: i64 = 4;
@@ -55,7 +58,7 @@ impl ViewShared {
         }
         *cur = state.clone();
         drop(cur);
-        shared().outbox.message(BrowserToEngine::ViewState {
+        outbox().message(BrowserToEngine::ViewState {
             view: self.id.clone(),
             state,
         });
@@ -101,11 +104,8 @@ pub fn start_ticks() {
 
 fn tick() {
     let now = mono_ns();
-    shared()
-        .ui_tick_ns
-        .store(now, std::sync::atomic::Ordering::Relaxed);
-    let commands: Vec<Command> = shared().commands.lock().unwrap().drain(..).collect();
-    for c in commands {
+    ui_thread::mark_tick(now);
+    for c in ui_thread::take() {
         match c {
             Command::Views(v) => reconcile(v),
             Command::Reload(id) => reload(&id),
@@ -210,8 +210,8 @@ fn reconcile(specs: Vec<ViewSpec>) {
                 last_paint_ns: AtomicU64::new(0),
                 paints: AtomicU64::new(0),
                 invalidates: AtomicU64::new(0),
-                audio_rate: AtomicU32::new(48_000),
-                audio_channels: AtomicU32::new(2),
+                audio_rate: AtomicU32::new(audio::RATE),
+                audio_channels: AtomicU32::new(audio::CHANNELS),
                 failed: AtomicBool::new(false),
                 state: Mutex::new(ViewState::Loading),
             });
@@ -258,7 +258,7 @@ fn reconcile(specs: Vec<ViewSpec>) {
             }
             Action::Resend(view) => {
                 let state = view.state.lock().unwrap().clone();
-                shared().outbox.message(BrowserToEngine::ViewState {
+                outbox().message(BrowserToEngine::ViewState {
                     view: view.id.clone(),
                     state,
                 });
@@ -483,7 +483,7 @@ fn stats(now: u64) {
             .collect()
     });
     if !lines.is_empty() {
-        let ob = &shared().outbox;
+        let ob = outbox();
         for l in lines {
             log(l);
         }
