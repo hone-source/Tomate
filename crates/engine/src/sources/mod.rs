@@ -1,6 +1,7 @@
 //! Fuentes (sección 5). Cada fuente entrega sus buffers a uno o dos [`Link`] (vídeo y audio), que
 //! los reenvían a un `appsrc` de `P` enlazado a un pad del compositor o del mezclador. Añadir o
-//! quitar una fuente crea o destruye ese `appsrc` y su pad; el grafo central no se reconstruye.
+//! quitar una fuente crea o destruye ese `appsrc` y su pad; el grafo central no se reconstruye. El
+//! vídeo de una fuente oculta suelta su pad hasta que vuelve a verse ([`Link`]).
 //!
 //! Las fuentes de GStreamer (prueba, pantalla, captura de audio) tienen un pipeline pequeño que
 //! entrega por `appsink`. Las fuentes web reciben los frames y el audio del browser-host por el
@@ -26,6 +27,7 @@ use self::app_audio::NODE_PREFIX;
 use self::crop::Crop;
 use self::file::FileFeed;
 use self::image::ImageFeed;
+use self::link::Media;
 use self::pipeline::build_pipeline;
 use self::web::WebFeed;
 
@@ -71,8 +73,15 @@ impl Source {
         if let SourceKind::Browser { .. } = spec.kind {
             // El pad de vídeo de una fuente web solo existe mientras se ve: una página oculta
             // entrega 1 fps y dejaría un pad casi mudo en el compositor (sección 8).
-            let video = Link::new(prod, spec, layout, true, true, true);
-            let audio = Link::new(prod, spec, layout, false, false, false);
+            let video = Link::new(
+                prod,
+                spec,
+                layout,
+                Media::Video {
+                    premultiplied: true,
+                },
+            );
+            let audio = Link::new(prod, spec, layout, Media::Audio);
             let feed =
                 WebFeed::register(ctx, &spec.id, prod.base_time, video.clone(), audio.clone());
             log(format!("fuente web «{}» lista (rev {})", spec.id, spec.rev));
@@ -89,7 +98,7 @@ impl Source {
         if let SourceKind::Image { .. } = spec.kind {
             // Como una página web oculta, suelta su pad mientras no se ve y no entrega nada.
             let premultiplied = prod.path == VideoPath::Va;
-            let video = Link::new(prod, spec, layout, true, true, premultiplied);
+            let video = Link::new(prod, spec, layout, Media::Video { premultiplied });
             let feed = ImageFeed::start(ctx, spec, prod, video.clone()).inspect_err(|_| {
                 video.close();
             })?;
@@ -105,8 +114,15 @@ impl Source {
         }
 
         if let SourceKind::MediaFile { .. } = spec.kind {
-            let video = Link::new(prod, spec, layout, true, false, false);
-            let audio = Link::new(prod, spec, layout, false, false, false);
+            let video = Link::new(
+                prod,
+                spec,
+                layout,
+                Media::Video {
+                    premultiplied: false,
+                },
+            );
+            let audio = Link::new(prod, spec, layout, Media::Audio);
             let feed = FileFeed::start(ctx, spec, prod.base_time, video.clone(), audio.clone())
                 .inspect_err(|_| {
                     video.close();
@@ -169,14 +185,23 @@ impl Source {
             gst::BusSyncReply::Drop
         });
 
-        let link = Link::new(prod, spec, layout, video, false, false);
+        let media = if video {
+            Media::Video {
+                premultiplied: false,
+            }
+        } else {
+            Media::Audio
+        };
+        let link = Link::new(prod, spec, layout, media);
         let sink = pipeline
             .by_name("sink")
             .and_then(|s| s.downcast::<gst_app::AppSink>().ok())
             .ok_or("fuente sin appsink")?;
         let l = link.clone();
         // Las pantallas (y las ventanas, que para el motor son lo mismo) se recortan a su zona
-        // válida y anuncian su tamaño al núcleo.
+        // válida y anuncian su tamaño al núcleo. El recorte sigue también con la fuente oculta,
+        // aunque `Link::push` descarte el frame: el núcleo espera ese tamaño para encajar una
+        // ventana recién elegida, esté o no en programa.
         let mut crop = matches!(spec.kind, SourceKind::Screen { .. }).then(Crop::default);
         let (c, id) = (ctx.clone(), spec.id.clone());
         sink.set_callbacks(

@@ -3,7 +3,8 @@
 //! `avdemux_gif` no admite seek (medido el 10 de diciembre de 2026), así que se decodifican con el
 //! crate `image`. La imagen se decodifica entera en un hilo propio (el de control no espera) y ese
 //! mismo hilo entrega el cuadro que toca a la frecuencia del lienzo: un pad sin datos haría esperar
-//! al compositor su ventana de latencia en cada tick. Oculta, suelta su pad y no entrega nada.
+//! al compositor su ventana de latencia en cada tick. Oculta, suelta su pad: el [`Link`] solo guarda
+//! el último cuadro, para volver a programa con él.
 
 use std::fs::File;
 use std::io::BufReader;
@@ -130,14 +131,12 @@ impl Feeder {
         let start = Instant::now();
         let mut next = start;
         while !self.stop.load(Ordering::Relaxed) {
-            if self.link.wants_buffers() {
-                let frame = current(&frames, cycle, start.elapsed());
-                let now = self.ctx.clock.time();
-                if let Some(pts) = now.checked_sub(self.base_time) {
-                    let mut buf = frame.buffer.copy();
-                    buf.make_mut().set_pts(pts);
-                    self.link.push(buf, &caps);
-                }
+            let frame = current(&frames, cycle, start.elapsed());
+            let now = self.ctx.clock.time();
+            if let Some(pts) = now.checked_sub(self.base_time) {
+                let mut buf = frame.buffer.copy();
+                buf.make_mut().set_pts(pts);
+                self.link.push(buf, &caps);
             }
             next += period;
             let now = Instant::now();

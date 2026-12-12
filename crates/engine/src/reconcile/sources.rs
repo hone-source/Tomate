@@ -4,7 +4,9 @@
 use std::collections::HashMap;
 
 use tomate_protocol::browser::{FrameMode, ViewSpec, ViewState};
-use tomate_protocol::engine::{EngineSpec, Id, ObjectRef, ObjectState, Rev, SourceKind, VideoPath};
+use tomate_protocol::engine::{
+    EngineSpec, Id, ObjectRef, ObjectState, Rev, SourceKind, SourceSpec, VideoPath,
+};
 
 use super::Engine;
 use super::retry::{Retry, STABLE};
@@ -96,16 +98,12 @@ impl Engine {
         spec: &EngineSpec,
         layouts: &HashMap<Id, scene::Layout>,
     ) {
+        // Las que ya no están en el spec o cambiaron de revisión se paran antes de arrancar su
+        // versión nueva.
         let stale: Vec<Id> = self
             .sources
             .iter()
-            .filter(|(id, s)| {
-                !spec
-                    .sources
-                    .iter()
-                    .find(|n| &n.id == *id)
-                    .is_some_and(|n| n.rev == s.rev && scene::wanted(n, layouts.get(*id)))
-            })
+            .filter(|(id, s)| !spec.sources.iter().any(|n| &n.id == *id && n.rev == s.rev))
             .map(|(id, _)| id.clone())
             .collect();
         for id in stale {
@@ -114,14 +112,27 @@ impl Engine {
         self.source_retry
             .retain(|id, _| spec.sources.iter().any(|s| &s.id == id));
 
-        for src in &spec.sources {
+        // Primero las fuentes que se ven, y al final las que se ocultan o se paran. La que sale de
+        // programa suelta su pad en el acto, y la que entra lo enlaza con un frame que llega a `P`
+        // poco después: en el orden del spec, con la que sale antes, el compositor de la ruta de
+        // CPU sacó un frame solo con el fondo en 1 de 20 cortes de escena (medido el 11 de
+        // diciembre de 2026).
+        let mut order: Vec<&SourceSpec> = spec.sources.iter().collect();
+        order.sort_by_key(|s| !layouts[&s.id].shown());
+        let mut unwanted = Vec::new();
+        for src in order {
             let object = ObjectRef::Source(src.id.clone());
             let layout = layouts[&src.id];
+            let wanted = scene::wanted(src, Some(&layout));
             if let Some(s) = self.sources.get(&src.id) {
-                s.set_layout(layout);
+                if wanted {
+                    s.set_layout(layout);
+                } else {
+                    unwanted.push(src);
+                }
                 continue;
             }
-            if !scene::wanted(src, Some(&layout)) {
+            if !wanted {
                 self.report(object, src.rev, ObjectState::Inactive);
                 continue;
             }
@@ -187,6 +198,14 @@ impl Engine {
                     self.report(object, src.rev, ObjectState::Failed { reason });
                 }
             }
+        }
+        for src in unwanted {
+            self.sources.remove(&src.id).unwrap().stop(&self.ctx);
+            self.report(
+                ObjectRef::Source(src.id.clone()),
+                src.rev,
+                ObjectState::Inactive,
+            );
         }
     }
 }
