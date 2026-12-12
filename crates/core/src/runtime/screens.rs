@@ -39,18 +39,19 @@ impl Core {
     ) {
         match (target, result) {
             (ScreenTarget::New { scene, name, kind }, Ok(cap)) => {
-                let token = cap.restore_token.clone();
+                let source_kind = SourceKindDoc::capture_with(kind, cap.restore_token.clone());
+                let fit = source_kind.fits_to_size();
                 let added = {
                     let mut doc = self.doc.clone();
                     // Otra fuente pudo tomar el nombre mientras el portal estaba abierto.
                     let name = doc.free_source_name(&name);
-                    doc.add_source(&scene, SourceKindDoc::capture_with(kind, token), &name)
+                    doc.add_source(&scene, source_kind, &name)
                         .map(|id| (id, doc))
                 };
                 match added {
                     Ok((id, doc)) => {
                         // Entra a lienzo completo y se encaja cuando el motor da su tamaño.
-                        if kind == CaptureKind::Window {
+                        if fit {
                             self.fit_pending.insert(id.clone());
                         }
                         self.install_screen(id, cap, doc);
@@ -72,14 +73,17 @@ impl Core {
                         thread::spawn(move || cap.close());
                     }
                     (Some(kind), Ok(cap)) => {
+                        let source_kind =
+                            SourceKindDoc::capture_with(kind, cap.restore_token.clone());
+                        // Elegida de nuevo, se vuelve a encajar a la nueva si se encaja a su
+                        // tamaño (una ventana). Al arrancar, con el token, conserva el rect que
+                        // tenía.
+                        if chosen && source_kind.fits_to_size() {
+                            self.fit_pending.insert(source.clone());
+                        }
                         let mut doc = self.doc.clone();
                         if let Ok(s) = doc.source_mut(&source) {
-                            s.kind = SourceKindDoc::capture_with(kind, cap.restore_token.clone());
-                        }
-                        // Otra ventana: se vuelve a encajar a la nueva. Al arrancar, con el
-                        // token, conserva el rect que tenía.
-                        if chosen && kind == CaptureKind::Window {
-                            self.fit_pending.insert(source.clone());
+                            s.kind = source_kind;
                         }
                         self.install_screen(source, cap, doc);
                     }

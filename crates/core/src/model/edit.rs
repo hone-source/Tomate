@@ -1,9 +1,11 @@
 //! Operaciones de edición del documento. Cada una valida lo que recibe y devuelve un error para
 //! la UI si no se puede aplicar.
 
+use std::mem;
+
 use super::{
-    DestinationDoc, Document, ItemDoc, Outcome, SceneDoc, SourceDoc, SourceKindDoc, auto_name,
-    is_auto_name,
+    DestinationDoc, Document, ItemDoc, Outcome, SceneDoc, SourceDoc, SourceKindDoc, TWITCH_INGEST,
+    auto_name, is_auto_name,
 };
 use crate::client::{Activity, Canvas, Id, Profile, Rect, SourceKind};
 
@@ -142,23 +144,18 @@ impl Document {
 
     pub fn add_existing(&mut self, scene: &str, source: &str) -> Outcome {
         let kind = self.source_mut(source)?.kind.clone();
-        // Una ventana, un vídeo o una imagen ya encajados a su tamaño conservan el rect que tienen
-        // en otra escena.
-        let current = matches!(
-            kind,
-            SourceKindDoc::Window { .. }
-                | SourceKindDoc::MediaFile { .. }
-                | SourceKindDoc::Image { .. }
-        )
-        .then(|| {
-            self.collection
-                .scenes
-                .iter()
-                .flat_map(|s| &s.items)
-                .find(|i| i.source == source)
-                .and_then(|i| i.rect)
-        })
-        .flatten();
+        // Una fuente que se encaja a su tamaño conserva el rect que ya tiene en otra escena.
+        let current = kind
+            .fits_to_size()
+            .then(|| {
+                self.collection
+                    .scenes
+                    .iter()
+                    .flat_map(|s| &s.items)
+                    .find(|i| i.source == source)
+                    .and_then(|i| i.rect)
+            })
+            .flatten();
         let rect = current.or_else(|| default_rect(&kind));
         let sc = self.scene_mut(scene)?;
         if sc.items.iter().any(|i| i.source == source) {
@@ -222,6 +219,8 @@ impl Document {
         Ok(None)
     }
 
+    /// Cambia el nombre, la actividad y los datos de una fuente. El tipo no cambia, y una pantalla
+    /// o una ventana conservan su `restore_token`.
     pub fn update_source(
         &mut self,
         id: &str,
@@ -231,41 +230,13 @@ impl Document {
     ) -> Outcome {
         let name = self.source_name(Some(id), name)?;
         let src = self.source_mut(id)?;
-        src.kind = match (&src.kind, kind) {
-            (SourceKindDoc::Screen { .. }, SourceKind::Screen)
-            | (SourceKindDoc::Window { .. }, SourceKind::Window) => src.kind.clone(),
-            (SourceKindDoc::Microphone, SourceKind::Microphone) => SourceKindDoc::Microphone,
-            (SourceKindDoc::AppAudio { .. }, SourceKind::AppAudio(app)) => {
-                SourceKindDoc::AppAudio {
-                    binary: app.binary.clone(),
-                    name: app.name.clone(),
-                }
-            }
-            (SourceKindDoc::Browser { .. }, SourceKind::Browser { url, width, height }) => {
-                let url = url.trim();
-                if url.is_empty() {
-                    return Err("La URL no puede estar vacía".into());
-                }
-                if !(16..=3840).contains(width) || !(16..=2160).contains(height) {
-                    return Err("Tamaño fuera de rango (16×16 a 3840×2160)".into());
-                }
-                SourceKindDoc::Browser {
-                    url: url.to_string(),
-                    width: *width,
-                    height: *height,
-                }
-            }
-            (SourceKindDoc::MediaFile { .. }, SourceKind::MediaFile { path, looping }) => {
-                SourceKindDoc::MediaFile {
-                    path: media_path(path)?,
-                    looping: *looping,
-                }
-            }
-            (SourceKindDoc::Image { .. }, SourceKind::Image { path }) => SourceKindDoc::Image {
-                path: media_path(path)?,
-            },
-            _ => return Err("No se puede cambiar el tipo de una fuente".into()),
-        };
+        let kind = SourceKindDoc::from_client(kind)?;
+        if mem::discriminant(&src.kind) != mem::discriminant(&kind) {
+            return Err("No se puede cambiar el tipo de una fuente".into());
+        }
+        if !kind.is_capture() {
+            src.kind = kind;
+        }
         src.name = name;
         src.activity = activity;
         Ok(None)
@@ -381,18 +352,33 @@ impl Document {
     // ───────────────────────── Destinos ─────────────────────────
 
     pub fn add_destination(&mut self) -> Outcome {
+        self.push_destination("Destino", "rtmp://");
+        Ok(None)
+    }
+
+    /// Destino de Twitch al que va la key de la cuenta conectada: el primero que ya apunta a
+    /// Twitch o, si no hay ninguno, uno nuevo con el servidor por defecto.
+    pub fn twitch_destination_id(&mut self) -> Id {
+        match self.twitch_destination() {
+            Some(d) => d.id.clone(),
+            None => self.push_destination("Twitch", TWITCH_INGEST),
+        }
+    }
+
+    /// Destino nuevo sin key, con el primer perfil.
+    fn push_destination(&mut self, name: &str, url: &str) -> Id {
         let p = &mut self.profiles;
-        let name = unique_name("Destino", p.destinations.iter().map(|d| d.name.as_str()));
+        let name = unique_name(name, p.destinations.iter().map(|d| d.name.as_str()));
         let id = new_id("destino", p.destinations.iter().map(|d| d.id.as_str()));
         let profile = p.profiles[0].id.clone();
         p.destinations.push(DestinationDoc {
-            id,
+            id: id.clone(),
             name,
-            url: "rtmp://".into(),
+            url: url.into(),
             profile,
             key_ref: None,
         });
-        Ok(None)
+        id
     }
 
     pub fn update_destination(
@@ -441,18 +427,6 @@ fn file_stem(path: &str) -> Option<String> {
         .file_stem()
         .map(|s| s.to_string_lossy().trim().to_string())
         .filter(|s| !s.is_empty())
-}
-
-/// Ruta de un archivo de vídeo o de imagen: absoluta, porque el motor no comparte el directorio de trabajo.
-pub(crate) fn media_path(path: &str) -> Result<String, String> {
-    let path = path.trim();
-    if path.is_empty() {
-        return Err("Falta el archivo".into());
-    }
-    if !std::path::Path::new(path).is_absolute() {
-        return Err("La ruta del archivo debe ser absoluta".into());
-    }
-    Ok(path.to_string())
 }
 
 fn default_rect(kind: &SourceKindDoc) -> Option<Rect> {

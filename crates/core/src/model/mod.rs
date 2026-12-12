@@ -11,8 +11,17 @@ use crate::client::{Activity, Canvas, Id, Profile, Rect, SourceKind};
 use crate::services::portal::CaptureKind;
 
 mod edit;
-pub(crate) use edit::{media_path, suggest_source_name};
+pub(crate) use edit::suggest_source_name;
 pub mod persist;
+
+/// Servidor de Twitch que elige solo el más cercano.
+pub const TWITCH_INGEST: &str = "rtmp://live.twitch.tv/app";
+
+/// Tamaño de una fuente web: de 16×16 a 3840×2160, los mismos límites que los campos de
+/// Propiedades.
+const BROWSER_MIN: u32 = 16;
+const BROWSER_MAX_WIDTH: u32 = 3840;
+const BROWSER_MAX_HEIGHT: u32 = 2160;
 
 /// Versión de los tres archivos. Súbela y añade una migración en `persist` al cambiar el formato.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -34,6 +43,10 @@ pub struct Settings {
     /// Canal de Twitch del panel del chat (solo lectura, regla 16). No es un secreto.
     #[serde(default)]
     pub chat_channel: Option<String>,
+    /// Cuenta de Twitch de la que se trajeron el canal y la stream key (regla 17). Solo el nombre
+    /// que se muestra: no hay ninguna sesión guardada.
+    #[serde(default)]
+    pub twitch_account: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -97,6 +110,58 @@ pub enum SourceKindDoc {
 }
 
 impl SourceKindDoc {
+    /// Tipo que se guarda para el que pide la UI, ya validado: es la única validación de los tipos
+    /// de fuente, al crearlas y al editarlas. Una pantalla o una ventana salen sin
+    /// `restore_token`, que lo pone el portal.
+    pub fn from_client(kind: &SourceKind) -> Result<SourceKindDoc, String> {
+        Ok(match kind {
+            SourceKind::Screen => SourceKindDoc::Screen {
+                restore_token: None,
+            },
+            SourceKind::Window => SourceKindDoc::Window {
+                restore_token: None,
+            },
+            SourceKind::Microphone => SourceKindDoc::Microphone,
+            // El nombre se guarda tal cual, sin recortar: el motor lo compara con el que da
+            // PipeWire.
+            SourceKind::AppAudio(app) => {
+                if app.name.trim().is_empty() {
+                    return Err("Falta la aplicación".into());
+                }
+                SourceKindDoc::AppAudio {
+                    binary: app.binary.clone(),
+                    name: app.name.clone(),
+                }
+            }
+            SourceKind::Browser { url, width, height } => {
+                let url = url.trim();
+                if url.is_empty() {
+                    return Err("La URL no puede estar vacía".into());
+                }
+                if !(BROWSER_MIN..=BROWSER_MAX_WIDTH).contains(width)
+                    || !(BROWSER_MIN..=BROWSER_MAX_HEIGHT).contains(height)
+                {
+                    return Err(format!(
+                        "Tamaño fuera de rango ({BROWSER_MIN}×{BROWSER_MIN} a \
+                         {BROWSER_MAX_WIDTH}×{BROWSER_MAX_HEIGHT})"
+                    ));
+                }
+                SourceKindDoc::Browser {
+                    url: url.to_string(),
+                    width: *width,
+                    height: *height,
+                }
+            }
+            SourceKind::MediaFile { path, looping } => SourceKindDoc::MediaFile {
+                path: media_path(path)?,
+                looping: *looping,
+            },
+            SourceKind::Image { path } => SourceKindDoc::Image {
+                path: media_path(path)?,
+            },
+        })
+    }
+
     pub fn to_client(&self) -> SourceKind {
         match self {
             SourceKindDoc::Screen { .. } => SourceKind::Screen,
@@ -153,6 +218,54 @@ impl SourceKindDoc {
     pub fn is_browser(&self) -> bool {
         matches!(self, SourceKindDoc::Browser { .. })
     }
+
+    /// Tiene imagen: ocupa un rect en las escenas.
+    pub fn has_video(&self) -> bool {
+        match self {
+            SourceKindDoc::Screen { .. }
+            | SourceKindDoc::Window { .. }
+            | SourceKindDoc::Browser { .. }
+            | SourceKindDoc::MediaFile { .. }
+            | SourceKindDoc::Image { .. } => true,
+            SourceKindDoc::Microphone | SourceKindDoc::AppAudio { .. } => false,
+        }
+    }
+
+    /// Se encaja a su tamaño real: entra a lienzo completo, el núcleo la encaja en cuanto el motor
+    /// anuncia su tamaño (`SourceSize`) y, al añadirla a otra escena, conserva el rect que ya
+    /// tiene. Una pantalla se queda a lienzo completo.
+    pub fn fits_to_size(&self) -> bool {
+        match self {
+            SourceKindDoc::Window { .. }
+            | SourceKindDoc::MediaFile { .. }
+            | SourceKindDoc::Image { .. } => true,
+            SourceKindDoc::Screen { .. }
+            | SourceKindDoc::Microphone
+            | SourceKindDoc::AppAudio { .. }
+            | SourceKindDoc::Browser { .. } => false,
+        }
+    }
+
+    /// Ruta de un vídeo o una imagen.
+    pub fn file_path(&self) -> Option<&str> {
+        match self {
+            SourceKindDoc::MediaFile { path, .. } | SourceKindDoc::Image { path } => Some(path),
+            _ => None,
+        }
+    }
+}
+
+/// Ruta de un archivo de vídeo o de imagen: absoluta, porque el motor no comparte el directorio de
+/// trabajo.
+fn media_path(path: &str) -> Result<String, String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("Falta el archivo".into());
+    }
+    if !std::path::Path::new(path).is_absolute() {
+        return Err("La ruta del archivo debe ser absoluta".into());
+    }
+    Ok(path.to_string())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -208,6 +321,7 @@ impl Default for Document {
                     fps: 30,
                 },
                 chat_channel: None,
+                twitch_account: None,
             },
             collection: Collection {
                 schema_version: SCHEMA_VERSION,
@@ -233,7 +347,7 @@ impl Default for Document {
                 destinations: vec![DestinationDoc {
                     id: "destino-1".into(),
                     name: "Twitch".into(),
-                    url: "rtmp://live.twitch.tv/app".into(),
+                    url: TWITCH_INGEST.into(),
                     profile: "perfil-1".into(),
                     key_ref: None,
                 }],
@@ -249,6 +363,14 @@ impl Document {
 
     pub fn destination(&self, id: &str) -> Option<&DestinationDoc> {
         self.profiles.destinations.iter().find(|d| d.id == id)
+    }
+
+    /// Primer destino cuyo servidor es de Twitch.
+    pub fn twitch_destination(&self) -> Option<&DestinationDoc> {
+        self.profiles
+            .destinations
+            .iter()
+            .find(|d| is_twitch_url(&d.url))
     }
 
     pub fn source_mut(&mut self, id: &str) -> Result<&mut SourceDoc, String> {
@@ -314,6 +436,19 @@ impl Document {
             }
         }
     }
+}
+
+/// El host de la URL es de Twitch: `twitch.tv` o sus ingestas (`*.contribute.live-video.net`).
+fn is_twitch_url(url: &str) -> bool {
+    let rest = url.trim().split_once("://").map_or("", |(_, r)| r);
+    let host = rest
+        .split(['/', ':', '?'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    host == "twitch.tv"
+        || host.ends_with(".twitch.tv")
+        || host.ends_with(".contribute.live-video.net")
 }
 
 /// Nombre automático de un perfil según su altura («720p»). Un nombre con esa forma se considera

@@ -70,7 +70,7 @@ impl Document {
                     .enumerate()
                     .filter_map(|(z, i)| {
                         let src = self.source(&i.source)?;
-                        let video = src.kind.to_client().has_video();
+                        let video = src.kind.has_video();
                         Some(proto::SceneItem {
                             source: proto::Id(i.source.clone()),
                             rect: i.rect.filter(|_| video).map(|r| to_pixels(r, canvas)),

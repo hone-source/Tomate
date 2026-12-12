@@ -16,7 +16,9 @@ use tomate_protocol::engine::{
     self as proto, AudioApp, Capabilities, EngineToCore, ObjectRef, ObjectState, Secret,
 };
 
-use crate::client::{Command, CoreEvent, Id, Levels, ProcessState, Reply, Snapshot};
+use crate::client::{
+    Command, CoreEvent, Id, Levels, ProcessState, Reply, Snapshot, TwitchConnection,
+};
 use crate::model::Document;
 use crate::model::persist::{self, OnDisk};
 use crate::processes::browser::{BrowserEvent, BrowserHost};
@@ -25,6 +27,7 @@ use crate::processes::engine::{EngineHost, HostEvent};
 use crate::processes::preview::PreviewSink;
 use crate::services::portal::{CaptureKind, ScreenCapture};
 use crate::services::secrets::SecretStore;
+use crate::services::twitch::{self, TwitchEvent, TwitchService};
 use crate::spec::SpecModel;
 
 use self::snapshot::empty_snapshot;
@@ -34,6 +37,7 @@ mod commands;
 mod destinations;
 mod screens;
 mod snapshot;
+mod twitch_account;
 
 /// Espera desde el último cambio hasta escribir los archivos (un deslizador manda muchas órdenes).
 const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -49,17 +53,20 @@ pub struct Config {
     pub engine: PathBuf,
     pub browser_host: PathBuf,
     pub browser_args: Vec<String>,
+    /// Client ID de la aplicación de Twitch; sin él no se puede conectar la cuenta.
+    pub twitch_client_id: Option<String>,
 }
 
 impl Config {
     /// Valores por defecto, con las variables `TOMATE_CONFIG_DIR`, `TOMATE_ENGINE`,
-    /// `TOMATE_BROWSER_HOST` y `TOMATE_BROWSER_SANDBOX`.
+    /// `TOMATE_BROWSER_HOST`, `TOMATE_BROWSER_SANDBOX` y `TOMATE_TWITCH_CLIENT_ID`.
     pub fn from_env() -> Config {
         Config {
             config_dir: persist::default_dir(),
             engine: EngineHost::default_engine_path(),
             browser_host: BrowserHost::default_path(),
             browser_args: BrowserHost::default_args(),
+            twitch_client_id: twitch::client_id_from_env(),
         }
     }
 }
@@ -145,6 +152,7 @@ enum Input {
         reference: String,
         result: Result<(), String>,
     },
+    Twitch(TwitchEvent),
     Notice(String),
     Shutdown,
 }
@@ -177,6 +185,11 @@ struct Core {
     /// Cierre en curso de un browser-host anterior.
     browser_closing: Option<JoinHandle<()>>,
     secrets: SecretStore,
+    twitch: TwitchService,
+    /// Conexión de la cuenta de Twitch en curso y su número de intento (los avisos de intentos
+    /// anteriores se ignoran). Estado de ejecución: no se persiste.
+    twitch_connection: TwitchConnection,
+    twitch_attempt: u64,
 
     /// Sesiones del portal de las pantallas y las ventanas.
     screens: HashMap<Id, ScreenCapture>,
@@ -213,6 +226,12 @@ impl Core {
     ) -> Core {
         let (host, events) = EngineHost::spawn(config.engine.clone(), Some(preview));
         forward(events, input.clone(), Input::Engine);
+        let twitch = TwitchService::spawn(config.twitch_client_id.clone(), {
+            let input = input.clone();
+            move |ev| {
+                let _ = input.send(Input::Twitch(ev));
+            }
+        });
         let mut core = Core {
             config,
             input,
@@ -226,6 +245,9 @@ impl Core {
             browser_gen: 0,
             browser_closing: None,
             secrets: SecretStore::spawn(),
+            twitch,
+            twitch_connection: TwitchConnection::Idle,
+            twitch_attempt: 0,
             screens: HashMap::new(),
             screens_pending: HashSet::new(),
             screen_errors: HashMap::new(),
@@ -332,6 +354,7 @@ impl Core {
                 reference,
                 result,
             } => self.key_stored(destination, reference, result),
+            Input::Twitch(ev) => self.twitch_event(ev),
             Input::Notice(text) => self.notice(text),
             Input::Request(..) | Input::Shutdown => unreachable!("se atienden en `run`"),
         }

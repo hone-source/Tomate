@@ -7,7 +7,9 @@ use std::time::Instant;
 use tomate_protocol::engine::{self as proto, DestinationState, ObjectRef, ObjectState};
 
 use super::Core;
-use crate::client::{DestState, Destination, ProcessState, Scene, SceneItem, Snapshot, Source};
+use crate::client::{
+    DestState, Destination, ProcessState, Scene, SceneItem, Snapshot, Source, Twitch,
+};
 use crate::model::{Document, SourceDoc};
 
 impl Core {
@@ -89,6 +91,11 @@ impl Core {
             capabilities: self.capabilities.clone(),
             audio_apps: self.audio_apps.clone(),
             chat_channel: doc.settings.chat_channel.clone(),
+            twitch: Twitch {
+                available: self.twitch.available(),
+                account: doc.settings.twitch_account.clone(),
+                connection: self.twitch_connection.clone(),
+            },
         }
     }
 
@@ -181,5 +188,9 @@ pub(super) fn empty_snapshot(doc: &Document) -> Snapshot {
         capabilities: None,
         audio_apps: Vec::new(),
         chat_channel: doc.settings.chat_channel.clone(),
+        twitch: Twitch {
+            account: doc.settings.twitch_account.clone(),
+            ..Twitch::default()
+        },
     }
 }

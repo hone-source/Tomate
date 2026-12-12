@@ -412,6 +412,14 @@ stacksidebar row:selected {
   font-feature-settings: "tnum";
 }
 
+/* Código de la cuenta de Twitch, que el usuario copia en su navegador. */
+.device-code {
+  font-family: monospace;
+  font-size: 1.8em;
+  font-weight: bold;
+  letter-spacing: 3px;
+}
+
 .warning {
   color: var(--warning);
 }

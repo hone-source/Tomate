@@ -8,10 +8,9 @@ use std::time::Instant;
 use tomate_protocol::engine as proto;
 
 use super::{Core, SAVE_DELAY, ScreenTarget};
-use crate::client::{Command, Id, SourceKind};
+use crate::client::{Command, Id};
 use crate::model::persist;
-use crate::model::{Document, Outcome, SourceKindDoc, media_path};
-use crate::services::portal::CaptureKind;
+use crate::model::{Document, Outcome, SourceKindDoc};
 use crate::spec::{Immutable, SpecError};
 
 impl Core {
@@ -38,44 +37,20 @@ impl Core {
                 }
                 // Se valida antes de abrir el portal, para no pedir una pantalla en balde.
                 let name = self.doc.source_name(None, &name)?;
-                let kind = match kind {
-                    SourceKind::Screen | SourceKind::Window => {
-                        let kind = if kind == SourceKind::Window {
-                            CaptureKind::Window
-                        } else {
-                            CaptureKind::Screen
-                        };
-                        self.open_screen(ScreenTarget::New { scene, name, kind }, kind, None);
-                        return Ok(None);
-                    }
-                    SourceKind::Microphone => SourceKindDoc::Microphone,
-                    SourceKind::AppAudio(app) => {
-                        if app.name.trim().is_empty() {
-                            return Err("Falta la aplicación".into());
-                        }
-                        SourceKindDoc::AppAudio {
-                            binary: app.binary,
-                            name: app.name,
-                        }
-                    }
-                    SourceKind::Browser { url, width, height } => {
-                        SourceKindDoc::Browser { url, width, height }
-                    }
-                    SourceKind::MediaFile { path, looping } => SourceKindDoc::MediaFile {
-                        path: media_path(&path)?,
-                        looping,
-                    },
-                    SourceKind::Image { path } => SourceKindDoc::Image {
-                        path: media_path(&path)?,
-                    },
-                };
-                let fit = matches!(
-                    kind,
-                    SourceKindDoc::MediaFile { .. } | SourceKindDoc::Image { .. }
-                );
+                let kind = SourceKindDoc::from_client(&kind)?;
+                // Una pantalla o una ventana se crean cuando el usuario elige en el portal.
+                if let Some(capture) = kind.capture() {
+                    let target = ScreenTarget::New {
+                        scene,
+                        name,
+                        kind: capture,
+                    };
+                    self.open_screen(target, capture, None);
+                    return Ok(None);
+                }
+                let fit = kind.fits_to_size();
                 let id = self.edit(|d| d.add_source(&scene, kind, &name))?;
-                // Un vídeo o una imagen entran a lienzo completo y se encajan cuando el motor da su
-                // tamaño.
+                // Entra a lienzo completo y se encaja cuando el motor da su tamaño.
                 if fit {
                     self.fit_pending.insert(id);
                 }
@@ -107,18 +82,14 @@ impl Core {
                 kind,
             } => {
                 // Otro archivo se vuelve a encajar a su tamaño, como una ventana elegida de nuevo.
-                let refit = match (&kind, self.doc.source(&id).map(|s| &s.kind)) {
-                    (
-                        SourceKind::MediaFile { path, .. },
-                        Some(SourceKindDoc::MediaFile { path: old, .. }),
-                    )
-                    | (SourceKind::Image { path }, Some(SourceKindDoc::Image { path: old })) => {
-                        path.trim() != old
-                    }
-                    _ => false,
-                };
+                let before = self
+                    .doc
+                    .source(&id)
+                    .and_then(|s| s.kind.file_path())
+                    .map(str::to_string);
                 let out = self.edit(|d| d.update_source(&id, &name, activity, &kind))?;
-                if refit {
+                let after = self.doc.source(&id).and_then(|s| s.kind.file_path());
+                if after != before.as_deref() {
                     self.fit_pending.insert(id);
                 }
                 Ok(out)
@@ -151,6 +122,15 @@ impl Core {
             Command::SetMuted { source, muted } => self.edit(|d| d.set_muted(&source, muted)),
             Command::SetCanvas(c) => self.edit(|d| d.set_canvas(c)),
             Command::SetChatChannel(c) => self.edit(|d| d.set_chat_channel(c)),
+            Command::ConnectTwitch => self.connect_twitch(),
+            Command::CancelTwitch => {
+                self.cancel_twitch();
+                Ok(None)
+            }
+            Command::ForgetTwitch => self.edit(|d| {
+                d.settings.twitch_account = None;
+                Ok(None)
+            }),
             Command::UpdateProfile(p) => self.edit(|d| d.update_profile(p)),
             Command::AddDestination => self.edit(|d| d.add_destination()),
             Command::RemoveDestination(id) => self.remove_destination(&id),

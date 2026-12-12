@@ -1,5 +1,11 @@
 //! Paso de los buffers de una fuente a `P`: un `appsrc` enlazado a un pad del compositor o del
-//! mezclador, que se crea con el primer buffer y se suelta al retirar u ocultar la fuente.
+//! mezclador, que se crea con el primer buffer y se suelta al retirar la fuente.
+//!
+//! El vídeo de una fuente oculta suelta también su pad hasta que vuelve a verse, y solo se guarda su
+//! último frame para volver con él. Con el pad enlazado y alfa 0, `vacompositor` subía el frame a
+//! una superficie VA y lo mezclaba en cada tick igualmente: soltarlo ahorra unos 10 puntos de CPU
+//! y 15 de GPU con tres fuentes de 1080p ocultas (medido el 11 de diciembre de 2026, sección 5).
+//! El audio oculto sigue enlazado y en silencio.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,8 +29,21 @@ struct Slot {
     /// Elementos entre el `appsrc` y el pad del mezclador.
     chain: Vec<gst::Element>,
     pad: Option<gst::Pad>,
+    /// Último frame de un vídeo oculto, con sus *caps*: al volver a verse, el pad se enlaza con él
+    /// en el momento (ver `Link::set_layout`).
+    hidden_frame: Option<(gst::Buffer, gst::Caps)>,
     /// Fuente retirada: no se vuelve a enlazar.
     closed: bool,
+}
+
+/// Lo que lleva un [`Link`].
+#[derive(Clone, Copy)]
+pub(crate) enum Media {
+    /// Vídeo, con el alfa premultiplicado (CEF, o las imágenes en la ruta VA) o directo.
+    Video {
+        premultiplied: bool,
+    },
+    Audio,
 }
 
 /// Paso de los buffers de vídeo o de audio de una fuente a `P`.
@@ -35,12 +54,11 @@ pub(crate) struct Link {
     prod: gst::Pipeline,
     /// Compositor o mezclador de `P`.
     mixer: gst::Element,
+    /// Vídeo: suelta su pad mientras la fuente está oculta y descarta los buffers.
     video: bool,
-    /// Suelta su pad mientras la fuente está oculta y descarta los buffers.
-    detach_hidden: bool,
-    /// Vídeo con alfa premultiplicado (CEF).
+    /// Vídeo con alfa premultiplicado.
     premultiplied: bool,
-    /// Cuándo volvió a verse una fuente que suelta su pad oculta (para medir el primer frame).
+    /// Cuándo volvió a verse la fuente (para medir el primer frame).
     shown_at: Mutex<Option<Instant>>,
     slot: Mutex<Slot>,
     layout: Mutex<Layout>,
@@ -51,11 +69,13 @@ impl Link {
         prod: &Production,
         spec: &SourceSpec,
         layout: Layout,
-        video: bool,
-        detach_hidden: bool,
-        premultiplied: bool,
+        media: Media,
     ) -> Arc<Link> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
+        let (video, premultiplied) = match media {
+            Media::Video { premultiplied } => (true, premultiplied),
+            Media::Audio => (false, false),
+        };
         let prefix = format!("fuente{}", NEXT.fetch_add(1, Ordering::Relaxed));
         prod.owners
             .lock()
@@ -71,7 +91,6 @@ impl Link {
                 prod.amix.clone()
             },
             video,
-            detach_hidden,
             premultiplied,
             shown_at: Mutex::new(None),
             slot: Mutex::new(Slot::default()),
@@ -90,16 +109,29 @@ impl Link {
 
     /// Si los buffers se van a usar (comprobación barata antes de construirlos).
     pub fn wants_buffers(&self) -> bool {
-        !self.detach_hidden || self.shown()
+        !self.video || self.shown()
     }
 
     /// Reenvía un buffer a `P`. El `appsrc` se crea con el primer buffer, para que sus *caps* sean
     /// las reales de la fuente.
     pub fn push(&self, buf: gst::Buffer, caps: &gst::CapsRef) {
         let mut slot = self.slot.lock().unwrap();
-        if slot.closed || (self.detach_hidden && !self.shown()) {
+        if slot.closed {
             return;
         }
+        if !self.wants_buffers() {
+            // Un DMA-BUF es de quien lo produce (CEF recicla los suyos y los reescribe): no se
+            // guarda.
+            if !is_dmabuf(caps) {
+                slot.hidden_frame = Some((buf, caps.to_owned()));
+            }
+            return;
+        }
+        self.feed(&mut slot, buf, caps);
+    }
+
+    /// Pasa un buffer al `appsrc`, que se enlaza si aún no lo está.
+    fn feed(&self, slot: &mut Slot, buf: gst::Buffer, caps: &gst::CapsRef) {
         // Una ventana o una página pueden cambiar de tamaño. Un pad vivo no se renegocia: con
         // varios cambios seguidos, el compositor mapeó un buffer viejo con las caps nuevas (aviso
         // crítico de `gst_video_frame_map_id`) y `P` dejó de producir frames. El `appsrc` y su pad
@@ -107,12 +139,12 @@ impl Link {
         let renegotiate =
             slot.appsrc.is_some() && slot.caps.as_ref().is_none_or(|c| c.as_ref() != caps);
         if renegotiate {
-            self.unlink_slot(&mut slot);
+            self.unlink_slot(slot);
         }
         if slot.appsrc.is_none() {
-            if let Err(e) = self.link(&mut slot, caps) {
+            if let Err(e) = self.link(slot, caps) {
                 log(format!("no se pudo enlazar la fuente en P: {e}"));
-                self.unlink_slot(&mut slot);
+                self.unlink_slot(slot);
                 return;
             }
             if renegotiate {
@@ -127,7 +159,7 @@ impl Link {
                     self.prefix,
                     t.elapsed().as_millis()
                 ));
-            } else if self.detach_hidden {
+            } else if self.video {
                 log(format!("{}: enlazada en P", self.prefix));
             }
         }
@@ -143,14 +175,36 @@ impl Link {
             }
             *cur = layout;
         }
-        if self.detach_hidden && !self.shown() {
+        if !self.wants_buffers() {
             self.unlink();
             return;
         }
-        if self.detach_hidden && !was_shown {
-            *self.shown_at.lock().unwrap() = Some(Instant::now());
+        let mut slot = self.slot.lock().unwrap();
+        if self.video && !was_shown {
+            // El pad de la fuente que se oculta se suelta ya, así que el de esta tiene que entrar
+            // con un frame en este mismo momento: esperando al siguiente de la fuente, el
+            // compositor sacaba un frame solo con el fondo en 12 de 20 cortes de escena (medido
+            // el 11 de diciembre de 2026). Su timestamp se lleva al principio y sin duración, para
+            // que el compositor lo use en el siguiente tick, sea cual sea su instante, hasta que
+            // llegue uno nuevo.
+            match slot.hidden_frame.take() {
+                Some((mut buf, caps)) if !slot.closed => {
+                    {
+                        let b = buf.make_mut();
+                        b.set_pts(gst::ClockTime::ZERO);
+                        b.set_dts(gst::ClockTime::NONE);
+                        b.set_duration(gst::ClockTime::NONE);
+                    }
+                    self.feed(&mut slot, buf, &caps);
+                    log(format!(
+                        "{}: de vuelta en programa con su último frame",
+                        self.prefix
+                    ));
+                }
+                _ => *self.shown_at.lock().unwrap() = Some(Instant::now()),
+            }
         }
-        if let Some(pad) = self.slot.lock().unwrap().pad.as_ref() {
+        if let Some(pad) = slot.pad.as_ref() {
             self.apply_layout(pad, &layout);
         }
     }
@@ -174,6 +228,9 @@ impl Link {
         let pad = slot.pad.take();
         let chain = std::mem::take(&mut slot.chain);
         slot.caps = None;
+        // Una fuente que se calla (un archivo terminado, una página sin enlace) no puede volver a
+        // enlazarse con un frame guardado: dejaría un pad sin datos en el compositor.
+        slot.hidden_frame = None;
         let Some(appsrc) = appsrc else { return };
         let tail = chain
             .last()
@@ -212,10 +269,7 @@ impl Link {
         slot.appsrc = Some(appsrc);
         slot.caps = Some(caps.to_owned());
         let mut chain = Vec::new();
-        let dmabuf = caps
-            .features(0)
-            .is_some_and(|f| f.contains("memory:DMABuf"));
-        if self.video && dmabuf {
+        if self.video && is_dmabuf(caps) {
             // Copia al llegar a una superficie VA propia: CEF recicla sus buffers y los reescribe
             // en menos de un frame, así que el compositor no puede conservar el de CEF como
             // último frame (spike 2, hallazgo 6).
@@ -279,6 +333,11 @@ impl Link {
             pad.set_property("mute", !a.shown);
         }
     }
+}
+
+fn is_dmabuf(caps: &gst::CapsRef) -> bool {
+    caps.features(0)
+        .is_some_and(|f| f.contains("memory:DMABuf"))
 }
 
 /// Tamaño de unas caps de vídeo, para el registro.

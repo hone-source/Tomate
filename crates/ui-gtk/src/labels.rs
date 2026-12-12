@@ -1,7 +1,7 @@
 //! Textos, iconos y clases CSS con que la UI presenta los tipos del núcleo. El núcleo no sabe cómo
 //! se pintan sus datos: solo da el estado.
 
-use tomate_core::client::{Activity, Snapshot, SourceKind};
+use tomate_core::client::{Activity, Snapshot, SourceKind, Twitch, TwitchConnection};
 use tomate_protocol::engine::VideoPath;
 
 pub fn source_kind(kind: &SourceKind) -> &'static str {
@@ -63,5 +63,22 @@ pub fn video_path(s: &Snapshot) -> String {
             Some(VideoPath::Software) => "software (compositor + x264enc)".into(),
             None => format!("no disponible: falta {}", c.missing.join(", ")),
         },
+    }
+}
+
+/// Estado de la cuenta de Twitch, en Ajustes.
+pub fn twitch_status(t: &Twitch) -> String {
+    match (&t.connection, &t.account) {
+        (TwitchConnection::Requesting, _) => "Pidiendo un código a Twitch…".into(),
+        (TwitchConnection::Waiting { .. }, _) => {
+            "Autoriza a Jito en la ventana de Twitch que se ha abierto (si te lo pide, inicia \
+             sesión allí). El código es este:"
+                .into()
+        }
+        (TwitchConnection::Idle, Some(account)) => format!(
+            "Canal y stream key traídos de la cuenta «{account}». Si cambias la key en Twitch, \
+             vuelve a iniciar sesión para traerla."
+        ),
+        (TwitchConnection::Idle, None) => "Sin conectar.".into(),
     }
 }
