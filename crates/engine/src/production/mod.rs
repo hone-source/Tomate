@@ -78,13 +78,24 @@ impl Production {
         // La fuente base negra mantiene vivo el compositor y la de silencio, el mezclador: no
         // dependen de que alguna fuente real esté viva (sección 5).
         let video = match path {
-            VideoPath::Va => format!(
-                "vacompositor name=comp ! \
-                   video/x-raw(memory:VAMemory),width={w},height={h},framerate={fps}/1 ! \
-                   tee name=vt allow-not-linked=true \
-                 videotestsrc is-live=true pattern=black ! \
-                   video/x-raw,format=NV12,width={w},height={h},framerate={fps}/1 ! comp."
-            ),
+            // El negro se sube una vez a una superficie VA y `imagefreeze` la repite en cada tick,
+            // sin copiarla: un `videotestsrc` en vivo copiaba el negro en cada frame (sección 5).
+            // `vacompositor` falla si compone sin ninguna entrada (`vaEndPicture`), e
+            // `imagefreeze` declara latencia 0: el frame de `latency` le da tiempo a entregar el
+            // primero y deja el plazo del compositor como con el `videotestsrc` en vivo.
+            VideoPath::Va => {
+                let frame_ns = 1_000_000_000 / u64::from(fps.max(1));
+                format!(
+                    "vacompositor name=comp latency={frame_ns} ! \
+                       video/x-raw(memory:VAMemory),width={w},height={h},framerate={fps}/1 ! \
+                       tee name=vt allow-not-linked=true \
+                     videotestsrc num-buffers=1 pattern=black ! \
+                       video/x-raw,format=NV12,width={w},height={h},framerate={fps}/1 ! \
+                       vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! \
+                       imagefreeze is-live=true ! \
+                       video/x-raw(memory:VAMemory),format=NV12,framerate={fps}/1 ! comp."
+                )
+            }
             // Sale en AYUV para que las fuentes con alfa se mezclen antes de convertir.
             VideoPath::Software => format!(
                 "compositor name=comp background=black ! \
