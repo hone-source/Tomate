@@ -1,23 +1,26 @@
 //! Fuentes web: enlace de medios con el browser-host (sección 7). El motor declara las vistas que
-//! quiere y recibe frames (DMA-BUF o memfd, por `SCM_RIGHTS`) y audio PCM. El hilo lector empuja
-//! los buffers directamente a los `appsrc` de `P`, sin pasar por el hilo de control; los cambios de
-//! estado de las vistas y el cierre del enlace sí van al hilo de control como eventos.
+//! quiere y recibe frames y audio PCM. Un frame DMA-BUF trae su descriptor por `SCM_RIGHTS`; uno en
+//! memoria compartida está en una plaza del pool de memfd de la vista, que el motor proyecta una
+//! sola vez y devuelve con `FrameDone` cuando suelta el buffer. El hilo lector empuja los buffers
+//! directamente a los `appsrc` de `P`, sin pasar por el hilo de control; los cambios de estado de
+//! las vistas y el cierre del enlace sí van al hilo de control como eventos.
 
 use std::collections::HashMap;
-use std::os::fd::{AsFd, AsRawFd, IntoRawFd, OwnedFd};
-use std::sync::{Arc, Mutex};
+use std::os::fd::{AsRawFd, IntoRawFd, OwnedFd};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
 use gstreamer as gst;
 use gstreamer_allocators as gst_alloc;
-use gstreamer_allocators::prelude::{DmaBufAllocatorExtManual, FdAllocatorExtManual};
+use gstreamer_allocators::prelude::DmaBufAllocatorExtManual;
 use gstreamer_video as gst_video;
 use tomate_protocol::PROTOCOL_VERSION;
 use tomate_protocol::browser::{
     AudioPacket, BrowserToEngine, DRM_FORMAT_ABGR8888, DRM_FORMAT_ARGB8888, EngineToBrowser, Frame,
-    FrameMode, ViewSpec,
+    FrameMode, ShmSlot, ViewSpec,
 };
 use tomate_protocol::engine::Id;
+use tomate_protocol::shm::Mapping;
 use tomate_protocol::wire::{self, Receiver, Sender};
 
 use crate::ctx::{Ctx, Event, log};
@@ -89,10 +92,55 @@ impl FrameFormat {
     }
 }
 
-/// Allocators del hilo lector, creados una vez en vez de en cada frame.
+/// Allocator de DMA-BUF del hilo lector, creado una vez en vez de en cada frame.
 struct Allocators {
     dmabuf: gst_alloc::DmaBufAllocator,
-    fd: gst_alloc::FdAllocator,
+}
+
+/// Dónde llegan los píxeles de un frame.
+enum Pixels {
+    /// Descriptor DMA-BUF adjunto.
+    DmaBuf(OwnedFd),
+    /// Plaza de un pool de memfd.
+    Slot(SlotBytes),
+}
+
+/// Pool de memfd de una vista, proyectado en solo lectura al registrarse.
+struct ShmPool {
+    view: Id,
+    width: u32,
+    height: u32,
+    stride: u32,
+    slots: Vec<Mapping>,
+}
+
+/// Aviso de que el motor ya no usa una plaza: sale al soltarse, sea cual sea el camino del frame
+/// (descartado al llegar o liberado por `P`), hacia el hilo que envía los `FrameDone`. Un hilo de
+/// `P` nunca escribe en el socket.
+struct SlotDone {
+    view: Id,
+    slot: ShmSlot,
+    tx: mpsc::Sender<(Id, ShmSlot)>,
+}
+
+impl Drop for SlotDone {
+    fn drop(&mut self) {
+        let _ = self.tx.send((self.view.clone(), self.slot));
+    }
+}
+
+/// Píxeles de un frame en su plaza, sin copiar: son la memoria de su `GstBuffer`, de solo lectura,
+/// y la plaza se devuelve cuando `P` la suelta.
+struct SlotBytes {
+    pool: Arc<ShmPool>,
+    index: usize,
+    _done: SlotDone,
+}
+
+impl AsRef<[u8]> for SlotBytes {
+    fn as_ref(&self) -> &[u8] {
+        self.pool.slots[self.index].bytes()
+    }
 }
 
 /// Timestamps continuos del audio: se anclan a la hora de llegada del primer paquete y avanzan
@@ -159,14 +207,14 @@ impl WebFeed {
         *self.clock.lock().unwrap() = AudioClock::default();
     }
 
-    fn on_frame(&self, alloc: &Allocators, f: Frame, fd: OwnedFd) {
+    fn on_frame(&self, alloc: &Allocators, f: Frame, px: Pixels) {
         if !self.video.wants_buffers() {
             return;
         }
         let Some(rt) = f.capture_ns.checked_sub(self.base_time.nseconds()) else {
             return;
         };
-        match into_buffer(alloc, &f, fd) {
+        match into_buffer(alloc, &f, px) {
             Ok(mut buf) => {
                 buf.get_mut()
                     .unwrap()
@@ -269,19 +317,14 @@ impl WebFeed {
     }
 }
 
-/// Envuelve el descriptor recibido en un `GstBuffer` sin copiar los píxeles: DMA-BUF como memoria
-/// `DmaBuf` (la copia a una superficie propia la hace `vapostproc` en `P`) y memfd como memoria
-/// `Fd` mapeable. Medido en el spike 2 (`docs/spikes/02-motor-gstreamer.md`).
-fn into_buffer(alloc: &Allocators, f: &Frame, fd: OwnedFd) -> Result<gst::Buffer, String> {
-    let size = if f.size > 0 {
-        f.size as usize
-    } else {
-        rustix::fs::seek(fd.as_fd(), rustix::fs::SeekFrom::End(0)).unwrap_or(0) as usize
-    };
-    if size == 0 || f.width == 0 || f.height == 0 {
+/// Envuelve los píxeles recibidos en un `GstBuffer` sin copiarlos: un DMA-BUF como memoria
+/// `DmaBuf` (la copia a una superficie propia la hace `vapostproc` en `P`, spike 2) y una plaza del
+/// pool como memoria de solo lectura sobre su proyección.
+fn into_buffer(alloc: &Allocators, f: &Frame, px: Pixels) -> Result<gst::Buffer, String> {
+    if f.size == 0 || f.width == 0 || f.height == 0 {
         return Err("frame vacío".into());
     }
-    // El memfd siempre es BGRA; el DMA-BUF, el formato que indica el browser-host.
+    // La plaza siempre es BGRA; el DMA-BUF, el formato que indica el browser-host.
     let format = match (f.mode, f.drm_format) {
         (FrameMode::Shm, _) | (FrameMode::DmaBuf, DRM_FORMAT_ARGB8888) => {
             gst_video::VideoFormat::Bgra
@@ -291,19 +334,32 @@ fn into_buffer(alloc: &Allocators, f: &Frame, fd: OwnedFd) -> Result<gst::Buffer
             return Err(format!("formato DRM {other:#010x} no soportado"));
         }
     };
-    // El descriptor sigue siendo de `fd` hasta que la memoria lo acepta: si el alloc falla,
-    // GStreamer no lo cierra y se cierra al soltar `fd`.
-    let raw = fd.as_raw_fd();
-    // SAFETY: `raw` es un descriptor abierto y propio; con éxito, pasa a ser propiedad de la
-    // memoria (que lo cierra al liberarse) y `fd` lo suelta sin cerrarlo.
-    let mem = match f.mode {
-        FrameMode::DmaBuf => {
-            unsafe { alloc.dmabuf.alloc_dmabuf(raw, size) }.map_err(|e| format!("DMA-BUF: {e}"))?
+    let mem = match px {
+        Pixels::DmaBuf(fd) => {
+            // El descriptor sigue siendo de `fd` hasta que la memoria lo acepta: si el alloc
+            // falla, GStreamer no lo cierra y se cierra al soltar `fd`.
+            let raw = fd.as_raw_fd();
+            // SAFETY: `raw` es un descriptor abierto y propio; con éxito, pasa a ser propiedad de
+            // la memoria (que lo cierra al liberarse) y `fd` lo suelta sin cerrarlo.
+            let mem = unsafe { alloc.dmabuf.alloc_dmabuf(raw, f.size as usize) }
+                .map_err(|e| format!("DMA-BUF: {e}"))?;
+            let _ = fd.into_raw_fd();
+            mem
         }
-        FrameMode::Shm => unsafe { alloc.fd.alloc_fd(raw, size, gst_alloc::FdMemoryFlags::NONE) }
-            .map_err(|e| format!("memfd: {e}"))?,
+        Pixels::Slot(bytes) => {
+            let p = &bytes.pool;
+            let len = p.slots[bytes.index].len();
+            if (f.width, f.height, f.stride, f.offset) != (p.width, p.height, p.stride, 0)
+                || f.size as usize != len
+            {
+                return Err(format!(
+                    "frame de {}x{} (stride {}, {} bytes) en un pool de {}x{} (stride {})",
+                    f.width, f.height, f.stride, f.size, p.width, p.height, p.stride
+                ));
+            }
+            gst::Memory::from_slice(bytes)
+        }
     };
-    let _ = fd.into_raw_fd();
     let mut buf = gst::Buffer::new();
     {
         let b = buf.get_mut().unwrap();
@@ -324,7 +380,7 @@ fn into_buffer(alloc: &Allocators, f: &Frame, fd: OwnedFd) -> Result<gst::Buffer
 
 /// Enlace de medios del lado del motor.
 pub(crate) struct BrowserLink {
-    tx: Sender,
+    tx: Arc<Sender>,
     sent: Option<Vec<ViewSpec>>,
 }
 
@@ -335,10 +391,28 @@ impl BrowserLink {
             version: PROTOCOL_VERSION.into(),
         })
         .map_err(|e| e.to_string())?;
+        let tx = Arc::new(tx);
+        // Los `FrameDone` salen de un hilo propio. Termina cuando se sueltan todos los avisos: el
+        // del lector y los de las plazas que aún retiene `P`.
+        let (done_tx, done_rx) = mpsc::channel::<(Id, ShmSlot)>();
+        let done_link = tx.clone();
+        thread::Builder::new()
+            .name(format!("avisos-web-{generation}"))
+            .spawn(move || {
+                for (view, slot) in done_rx {
+                    if done_link
+                        .send(&EngineToBrowser::FrameDone { view, slot })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
         let c = ctx.clone();
         thread::Builder::new()
             .name(format!("lector-web-{generation}"))
-            .spawn(move || read_loop(c, rx, generation))
+            .spawn(move || read_loop(c, rx, generation, done_tx))
             .map_err(|e| e.to_string())?;
         Ok(BrowserLink { tx, sent: None })
     }
@@ -361,12 +435,18 @@ impl BrowserLink {
     }
 }
 
-fn read_loop(ctx: Arc<Ctx>, mut rx: Receiver, generation: u64) {
+fn read_loop(
+    ctx: Arc<Ctx>,
+    mut rx: Receiver,
+    generation: u64,
+    done_tx: mpsc::Sender<(Id, ShmSlot)>,
+) {
     let feed = |id: &Id| ctx.web.lock().unwrap().get(id).cloned();
     let alloc = Allocators {
         dmabuf: gst_alloc::DmaBufAllocator::new(),
-        fd: gst_alloc::FdAllocator::new(),
     };
+    // Pools de memfd del enlace, por id. Un buffer que aún esté en `P` conserva el suyo.
+    let mut pools: HashMap<u32, Arc<ShmPool>> = HashMap::new();
     let mut greeted = false;
     let reason = loop {
         match rx.recv::<BrowserToEngine>() {
@@ -379,9 +459,51 @@ fn read_loop(ctx: Arc<Ctx>, mut rx: Receiver, generation: u64) {
                 greeted = true;
             }
             Ok(Some(_)) if !greeted => break "el browser-host no empezó con Hello".into(),
+            Ok(Some((
+                BrowserToEngine::ShmPool {
+                    view,
+                    pool,
+                    width,
+                    height,
+                    stride,
+                    slots,
+                },
+                fds,
+            ))) => match map_pool(&view, width, height, stride, slots, fds) {
+                Ok(p) => {
+                    pools.retain(|_, old| old.view != view);
+                    pools.insert(pool, Arc::new(p));
+                }
+                Err(e) => log(format!("pool {pool} de «{view}»: {e}")),
+            },
             Ok(Some((BrowserToEngine::Frame(f), fds))) => {
-                if let (Some(fd), Some(w)) = (fds.into_iter().next(), feed(&f.view)) {
-                    w.on_frame(&alloc, f, fd);
+                let px = match f.slot {
+                    // El aviso se crea al llegar: cualquier descarte desde aquí devuelve la plaza.
+                    Some(slot) => {
+                        let done = SlotDone {
+                            view: f.view.clone(),
+                            slot,
+                            tx: done_tx.clone(),
+                        };
+                        let Some(pool) = pools.get(&slot.pool) else {
+                            continue;
+                        };
+                        if slot.index as usize >= pool.slots.len() {
+                            continue;
+                        }
+                        Pixels::Slot(SlotBytes {
+                            pool: pool.clone(),
+                            index: slot.index as usize,
+                            _done: done,
+                        })
+                    }
+                    None => match fds.into_iter().next() {
+                        Some(fd) => Pixels::DmaBuf(fd),
+                        None => continue,
+                    },
+                };
+                if let Some(w) = feed(&f.view) {
+                    w.on_frame(&alloc, f, px);
                 }
             }
             Ok(Some((BrowserToEngine::Audio(p), _))) => {
@@ -406,4 +528,33 @@ fn read_loop(ctx: Arc<Ctx>, mut rx: Receiver, generation: u64) {
         }
     };
     let _ = ctx.events.send(Event::BrowserClosed { generation, reason });
+}
+
+/// Proyecta en solo lectura las plazas de un `ShmPool`, una por descriptor.
+fn map_pool(
+    view: &Id,
+    width: u32,
+    height: u32,
+    stride: u32,
+    slots: u32,
+    fds: Vec<OwnedFd>,
+) -> Result<ShmPool, String> {
+    if fds.len() != slots as usize || slots == 0 {
+        return Err(format!("{slots} plazas con {} descriptores", fds.len()));
+    }
+    if width == 0 || height == 0 || stride < width * 4 {
+        return Err(format!("{width}x{height} con stride {stride}"));
+    }
+    let len = stride as usize * height as usize;
+    let slots = fds
+        .iter()
+        .map(|fd| Mapping::read_only(fd, len).map_err(|e| format!("proyección: {e}")))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ShmPool {
+        view: view.clone(),
+        width,
+        height,
+        stride,
+        slots,
+    })
 }

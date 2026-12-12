@@ -47,15 +47,11 @@ wrap_render_handler! {
                 return;
             }
             paint_done(&self.view);
-            // Sin enlace, el frame se descartaría al dejarlo en el `Outbox`.
-            if !outbox().linked() {
-                return;
-            }
             let (w, h) = (width as u32, height as u32);
             // SAFETY: CEF garantiza un buffer BGRA de `width`×`height` durante la llamada.
             let px = unsafe { std::slice::from_raw_parts(buffer, w as usize * h as usize * 4) };
-            if let Some((msg, fd)) = frames::shm(&self.view, px, w, h) {
-                outbox().frame(msg, fd);
+            if let Some((msg, payload)) = frames::shm(&self.view, px, w, h) {
+                outbox().frame(msg, payload);
             }
         }
 
@@ -73,7 +69,7 @@ wrap_render_handler! {
             let Some(info) = info else { return };
             paint_done(&self.view);
             match frames::dmabuf(&self.view, info) {
-                Ok(Some((msg, fd))) => outbox().frame(msg, fd),
+                Ok(Some((msg, payload))) => outbox().frame(msg, payload),
                 Ok(None) => {}
                 Err(reason) => {
                     // Mejor una fuente fallida con su motivo que una imagen corrupta. El motor la

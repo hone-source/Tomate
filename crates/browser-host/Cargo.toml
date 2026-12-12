@@ -13,7 +13,5 @@ path = "src/main.rs"
 
 [dependencies]
 tomate-protocol.workspace = true
-# Exige CEF 158.0.6. Se compila con CEF_PATH=<repo>/third_party/cef-158.0.6/cef_linux_x86_64
 cef = "158.0.0"
-# Duplicar descriptores, memfd (y su proyección en memoria) y reloj monotónico.
-rustix = { workspace = true, features = ["mm"] }
+rustix.workspace = true

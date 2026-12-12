@@ -11,4 +11,4 @@ publish.workspace = true
 serde.workspace = true
 rmp-serde.workspace = true
 serde_bytes.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["mm"] }

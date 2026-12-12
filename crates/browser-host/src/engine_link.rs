@@ -12,6 +12,7 @@ use tomate_protocol::wire;
 
 use crate::log::log;
 use crate::outbox::outbox;
+use crate::shm_pool;
 use crate::ui_thread::{self, Command};
 
 /// Abre el enlace que entrega el núcleo y lanza su lector.
@@ -53,6 +54,9 @@ pub fn connect(fd: OwnedFd) {
                     Ok(Some((EngineToBrowser::Views(v), _))) => ui_thread::push(Command::Views(v)),
                     Ok(Some((EngineToBrowser::Reload { view }, _))) => {
                         ui_thread::push(Command::Reload(view))
+                    }
+                    Ok(Some((EngineToBrowser::FrameDone { slot, .. }, _))) => {
+                        shm_pool::release(slot)
                     }
                     Ok(None) => break,
                     Err(e) => {

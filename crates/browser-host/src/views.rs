@@ -16,7 +16,7 @@ use crate::clock::mono_ns;
 use crate::log::{log, origin};
 use crate::outbox::outbox;
 use crate::ui_thread::{self, Command};
-use crate::{audio, handlers};
+use crate::{audio, handlers, shm_pool};
 
 /// Periodo del tick del hilo UI.
 const TICK_MS: i64 = 4;
@@ -42,6 +42,8 @@ pub struct ViewShared {
     /// La última carga de la página principal falló (no se pisa con `Loaded`).
     pub failed: AtomicBool,
     pub state: Mutex<ViewState>,
+    /// Pool de memfd de los frames `Shm` ([`shm_pool`]).
+    pub shm: Mutex<Option<Arc<shm_pool::Pool>>>,
 }
 
 impl ViewShared {
@@ -214,6 +216,7 @@ fn reconcile(specs: Vec<ViewSpec>) {
                 audio_channels: AtomicU32::new(audio::CHANNELS),
                 failed: AtomicBool::new(false),
                 state: Mutex::new(ViewState::Loading),
+                shm: Mutex::new(None),
             });
             v.map.insert(
                 s.id.clone(),
@@ -488,9 +491,10 @@ fn stats(now: u64) {
             log(l);
         }
         log(format!(
-            "estadística envío: {} frames enviados, {} descartados en total",
+            "estadística envío: {} frames enviados, {} descartados y {} sin plaza en total",
             ob.frames_sent.load(Ordering::Relaxed),
-            ob.frames_dropped.load(Ordering::Relaxed)
+            ob.frames_dropped.load(Ordering::Relaxed),
+            shm_pool::NO_SLOT.load(Ordering::Relaxed)
         ));
     }
 }

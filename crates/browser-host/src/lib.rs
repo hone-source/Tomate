@@ -12,6 +12,7 @@ mod frames;
 mod handlers;
 mod log;
 mod outbox;
+mod shm_pool;
 mod ui_thread;
 mod views;
 

@@ -46,7 +46,9 @@ pub enum BrowserToCore {
 pub enum FrameMode {
     /// Textura compartida de CEF (`on_accelerated_paint`): un descriptor DMA-BUF por frame.
     DmaBuf,
-    /// Plan B (`on_paint`): los píxeles BGRA se copian a un memfd por frame.
+    /// Plan B (`on_paint`): los píxeles BGRA, con alfa directo, se copian a una plaza de un pool de
+    /// memfd de la vista ([`ShmPool`](BrowserToEngine::ShmPool)), que el motor devuelve con
+    /// [`FrameDone`](EngineToBrowser::FrameDone).
     Shm,
 }
 
@@ -76,9 +78,23 @@ pub enum EngineToBrowser {
     Reload {
         view: Id,
     },
+    /// El motor ya no usa esa plaza: el browser-host puede volver a escribir en ella. Llega uno por
+    /// cada frame `Shm` recibido, también si el motor lo descarta.
+    FrameDone {
+        view: Id,
+        slot: ShmSlot,
+    },
 }
 
-/// Un frame de una vista. Lleva un descriptor adjunto (DMA-BUF o memfd) para el plano 0.
+/// Plaza de un pool de memfd: el id del pool (único en el proceso del browser-host) y su índice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ShmSlot {
+    pub pool: u32,
+    pub index: u32,
+}
+
+/// Un frame de una vista. En modo `DmaBuf` lleva un descriptor adjunto para el plano 0; en modo
+/// `Shm`, ninguno: los píxeles están en la plaza `slot`, a partir del byte 0.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Frame {
     pub view: Id,
@@ -93,6 +109,8 @@ pub struct Frame {
     pub stride: u32,
     pub offset: u32,
     pub size: u64,
+    /// Plaza del pool con los píxeles (solo en modo `Shm`).
+    pub slot: Option<ShmSlot>,
 }
 
 /// Paquete de audio de una vista: PCM f32 little-endian entrelazado.
@@ -127,6 +145,17 @@ pub enum ViewState {
 pub enum BrowserToEngine {
     Hello {
         version: String,
+    },
+    /// Pool de memfd nuevo de una vista, con un descriptor adjunto por plaza, cada una de
+    /// `stride * height` bytes en BGRA. Sustituye al anterior de la vista y llega antes que
+    /// cualquier frame que lo use.
+    ShmPool {
+        view: Id,
+        pool: u32,
+        width: u32,
+        height: u32,
+        stride: u32,
+        slots: u32,
     },
     Frame(Frame),
     Audio(AudioPacket),

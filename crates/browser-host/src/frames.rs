@@ -1,27 +1,26 @@
 //! Frames de una vista para el motor, en los dos modos de entrega del enlace de medios (sección 5
-//! de `docs/Arquitectura.md`): un memfd propio con alfa directo (`Shm`, la ruta de CPU) o un
-//! duplicado del DMA-BUF de CEF (`DmaBuf`).
+//! de `docs/Arquitectura.md`): una plaza del pool de memfd de la vista con alfa directo (`Shm`, la
+//! ruta de CPU) o un duplicado del DMA-BUF de CEF (`DmaBuf`).
 
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::sync::atomic::Ordering;
 
 use cef::{AcceleratedPaintInfo, ColorType};
-use rustix::fs::MemfdFlags;
-use rustix::mm::{MapFlags, ProtFlags};
 use tomate_protocol::browser::{DRM_FORMAT_ABGR8888, DRM_FORMAT_ARGB8888, Frame, FrameMode};
 
 use crate::clock::mono_ns;
+use crate::outbox::Payload;
+use crate::shm_pool;
 use crate::views::ViewShared;
 
-/// Frame `Shm`: copia los píxeles BGRA premultiplicados de CEF a un memfd nuevo, con el alfa ya
-/// directo, porque `compositor` (la ruta de CPU del motor) no mezcla alfa premultiplicado. El memfd
-/// no se reutiliza. `None` si no se pudo crear: se pierde ese frame.
-pub fn shm(view: &ViewShared, px: &[u8], width: u32, height: u32) -> Option<(Frame, OwnedFd)> {
-    let len = px.len();
-    let fd = rustix::fs::memfd_create("tomate-frame", MemfdFlags::CLOEXEC).ok()?;
-    rustix::fs::ftruncate(&fd, len as u64).ok()?;
-    // La conversión escribe directamente en el memfd, en una sola pasada.
-    unpremultiply(px, Mapping::new(&fd, len)?.bytes());
+/// Frame `Shm`: copia los píxeles BGRA premultiplicados de CEF (`width`×`height`, sin relleno) a
+/// una plaza libre del pool de la vista, con el alfa ya directo, porque `compositor` (la ruta de
+/// CPU del motor) no mezcla alfa premultiplicado. `None` si no hay enlace o plaza libre: se pierde
+/// ese frame.
+pub fn shm(view: &ViewShared, px: &[u8], width: u32, height: u32) -> Option<(Frame, Payload)> {
+    let lease = shm_pool::acquire(view, width, height)?;
+    // La conversión escribe directamente en la plaza, en una sola pasada.
+    lease.write(|dst| unpremultiply(px, dst));
     let frame = Frame {
         view: view.id.clone(),
         seq: view.seq.fetch_add(1, Ordering::Relaxed),
@@ -33,9 +32,10 @@ pub fn shm(view: &ViewShared, px: &[u8], width: u32, height: u32) -> Option<(Fra
         modifier: 0,
         stride: width * 4,
         offset: 0,
-        size: len as u64,
+        size: px.len() as u64,
+        slot: Some(lease.slot()),
     };
-    Some((frame, fd))
+    Some((frame, Payload::Slot(lease)))
 }
 
 /// Frame `DmaBuf`: el descriptor de CEF solo vale durante la llamada y CEF recicla sus 4 buffers en
@@ -45,7 +45,7 @@ pub fn shm(view: &ViewShared, px: &[u8], width: u32, height: u32) -> Option<(Fra
 pub fn dmabuf(
     view: &ViewShared,
     info: &AcceleratedPaintInfo,
-) -> Result<Option<(Frame, OwnedFd)>, String> {
+) -> Result<Option<(Frame, Payload)>, String> {
     let drm_format = dmabuf_format(info)?;
     let p = &info.planes[0];
     // SAFETY: el descriptor es de CEF y sigue abierto durante la llamada a `on_accelerated_paint`.
@@ -65,8 +65,9 @@ pub fn dmabuf(
         stride: p.stride,
         offset: p.offset as u32,
         size: p.size,
+        slot: None,
     };
-    Ok(Some((frame, dup)))
+    Ok(Some((frame, Payload::Fd(dup))))
 }
 
 /// Formato DRM de la textura de CEF. El enlace de medios lleva un solo plano por frame: una textura
@@ -83,42 +84,6 @@ fn dmabuf_format(info: &AcceleratedPaintInfo) -> Result<u32, String> {
         f if f == ColorType::BGRA_8888.get_raw() => Ok(DRM_FORMAT_ARGB8888),
         f if f == ColorType::RGBA_8888.get_raw() => Ok(DRM_FORMAT_ABGR8888),
         f => Err(format!("DMA-BUF con formato de CEF {f} no soportado")),
-    }
-}
-
-/// Proyección de un memfd en memoria, que se deshace al soltarla.
-struct Mapping {
-    ptr: *mut std::ffi::c_void,
-    len: usize,
-}
-
-impl Mapping {
-    fn new(fd: &OwnedFd, len: usize) -> Option<Mapping> {
-        // SAFETY: proyección nueva de un descriptor propio, sin dirección fija.
-        let ptr = unsafe {
-            rustix::mm::mmap(
-                std::ptr::null_mut(),
-                len,
-                ProtFlags::READ | ProtFlags::WRITE,
-                MapFlags::SHARED,
-                fd,
-                0,
-            )
-        }
-        .ok()?;
-        Some(Mapping { ptr, len })
-    }
-
-    fn bytes(&mut self) -> &mut [u8] {
-        // SAFETY: la proyección mide `len` bytes, es escribible y solo se accede a ella por aquí.
-        unsafe { std::slice::from_raw_parts_mut(self.ptr.cast(), self.len) }
-    }
-}
-
-impl Drop for Mapping {
-    fn drop(&mut self) {
-        // SAFETY: `ptr` y `len` son los de una proyección hecha en `new`, que nada más usa ya.
-        let _ = unsafe { rustix::mm::munmap(self.ptr, self.len) };
     }
 }
 
