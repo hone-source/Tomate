@@ -79,6 +79,20 @@ fn choose_file(
     });
 }
 
+/// Abre una página web en el navegador del sistema (en Flatpak, por el portal OpenURI), con la
+/// ventana de `widget` como padre. Solo admite http y https.
+pub fn open_uri(widget: &impl IsA<gtk::Widget>, uri: &str) {
+    if !(uri.starts_with("https://") || uri.starts_with("http://")) {
+        return;
+    }
+    let parent = widget.root().and_downcast::<gtk::Window>();
+    gtk::UriLauncher::new(uri).launch(parent.as_ref(), gtk::gio::Cancellable::NONE, |r| {
+        if let Err(e) = r {
+            eprintln!("[tomate] abrir una página en el navegador: {e}");
+        }
+    });
+}
+
 /// 3725 s → «01:02:05».
 pub fn hms(secs: f64) -> String {
     let s = secs as u64;

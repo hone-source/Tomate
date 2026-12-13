@@ -71,9 +71,7 @@ pub fn twitch_status(t: &Twitch) -> String {
     match (&t.connection, &t.account) {
         (TwitchConnection::Requesting, _) => "Pidiendo un código a Twitch…".into(),
         (TwitchConnection::Waiting { .. }, _) => {
-            "Autoriza a Jito en la ventana de Twitch que se ha abierto (si te lo pide, inicia \
-             sesión allí). El código es este:"
-                .into()
+            "Autoriza a Jito en la ventana de Twitch que se ha abierto.".into()
         }
         (TwitchConnection::Idle, Some(account)) => format!(
             "Canal y stream key traídos de la cuenta «{account}». Si cambias la key en Twitch, \

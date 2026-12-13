@@ -1,13 +1,11 @@
 //! Página Cuenta de Twitch (regla 17): conectarla trae el canal del chat y la stream key del
 //! destino de Twitch. Es el único sitio donde se inicia sesión: sin sesión, el panel del chat no se
-//! muestra. La ventana de Twitch la abre el panel del chat, que sigue la conexión aunque esté
-//! oculto; aquí se ve el código y se ofrece abrir la página de autorización en el navegador del
-//! sistema.
+//! muestra. La ventana de Twitch (con el código y la alternativa del navegador) la abre el panel
+//! del chat, que sigue la conexión aunque esté oculto.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gtk::gio;
 use gtk::prelude::*;
 use relm4::prelude::*;
 use tomate_core::client::{Command, Snapshot, Twitch, TwitchConnection};
@@ -21,9 +19,6 @@ pub enum TwitchPageMsg {
     Connect,
     Cancel,
     Forget,
-    /// Abre en el navegador del sistema la página donde se introduce el código (alternativa a la
-    /// ventana de Twitch de Jito; así no se inicia la sesión del chat).
-    OpenActivate,
 }
 
 pub struct TwitchPage {
@@ -62,18 +57,6 @@ impl Component for TwitchPage {
                 #[watch]
                 set_label: &labels::twitch_status(&model.twitch),
             },
-            gtk::Label {
-                set_xalign: 0.0,
-                set_selectable: true,
-                add_css_class: "device-code",
-                #[watch]
-                set_visible: matches!(model.twitch.connection, TwitchConnection::Waiting { .. }),
-                #[watch]
-                set_label: match &model.twitch.connection {
-                    TwitchConnection::Waiting { user_code, .. } => user_code,
-                    _ => "",
-                },
-            },
             gtk::Box {
                 set_spacing: 6,
 
@@ -90,14 +73,6 @@ impl Component for TwitchPage {
                         "Iniciar sesión con Twitch"
                     },
                     connect_clicked => TwitchPageMsg::Connect,
-                },
-                gtk::Button {
-                    set_label: "Abrir en tu navegador",
-                    set_tooltip_text: Some("Si no puedes entrar en la ventana de Twitch de Jito: se conecta la cuenta, pero el chat no queda con tu sesión y no se muestra"),
-                    add_css_class: "flat",
-                    #[watch]
-                    set_visible: matches!(model.twitch.connection, TwitchConnection::Waiting { .. }),
-                    connect_clicked => TwitchPageMsg::OpenActivate,
                 },
                 gtk::Button {
                     set_label: "Cancelar",
@@ -141,20 +116,12 @@ impl Component for TwitchPage {
         ComponentParts { model, widgets }
     }
 
-    fn update(&mut self, msg: TwitchPageMsg, _: ComponentSender<Self>, root: &Self::Root) {
+    fn update(&mut self, msg: TwitchPageMsg, _: ComponentSender<Self>, _: &Self::Root) {
         match msg {
             TwitchPageMsg::Snapshot(s) => self.twitch = s.twitch.clone(),
             TwitchPageMsg::Connect => self.send(Command::ConnectTwitch),
             TwitchPageMsg::Cancel => self.send(Command::CancelTwitch),
             TwitchPageMsg::Forget => self.send(Command::ForgetTwitch),
-            TwitchPageMsg::OpenActivate => {
-                if let TwitchConnection::Waiting {
-                    verification_uri, ..
-                } = &self.twitch.connection
-                {
-                    open_uri(root, verification_uri);
-                }
-            }
         }
     }
 }
@@ -165,14 +132,4 @@ impl TwitchPage {
         self.link.send(cmd);
         self.twitch = self.link.snapshot().twitch.clone();
     }
-}
-
-/// Abre una página en el navegador del sistema (en Flatpak, por el portal OpenURI).
-fn open_uri(widget: &impl IsA<gtk::Widget>, uri: &str) {
-    let parent = widget.root().and_downcast::<gtk::Window>();
-    gtk::UriLauncher::new(uri).launch(parent.as_ref(), None::<&gio::Cancellable>, |r| {
-        if let Err(e) = r {
-            eprintln!("[tomate] abrir la página de Twitch: {e}");
-        }
-    });
 }

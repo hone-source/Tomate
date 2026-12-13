@@ -14,6 +14,7 @@
 //! (para saber si hay sesión) o al iniciar sesión, así que sin ninguno de los dos no arranca nada,
 //! y solo carga la página del chat con sesión.
 
+mod activation;
 mod webkit;
 
 use std::rc::Rc;

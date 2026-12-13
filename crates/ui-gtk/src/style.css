@@ -412,7 +412,14 @@ stacksidebar row:selected {
   font-feature-settings: "tnum";
 }
 
-/* Código de la cuenta de Twitch, que el usuario copia en su navegador. */
+/* Barra de la ventana de Twitch: código y qué hacer, encima de la página. */
+.activation-bar {
+  padding: 8px 12px;
+  background: var(--panel-title);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Código de la cuenta de Twitch, en la barra de su ventana. */
 .device-code {
   font-family: monospace;
   font-size: 1.8em;

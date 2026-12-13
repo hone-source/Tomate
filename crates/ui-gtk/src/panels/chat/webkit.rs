@@ -4,9 +4,10 @@
 //! se comparten con nada más. Es el único módulo que usa `webkit6`.
 //!
 //! Para conectar la cuenta (regla 17), la página donde el usuario autoriza a Jito
-//! (twitch.tv/activate) se abre en una ventana propia con esta misma sesión: si no la tiene, inicia
-//! sesión ahí, y con un solo inicio de sesión quedan conectados la cuenta y el chat. Los enlaces
-//! del chat se abren en el navegador del sistema. Que haya sesión se sabe por la cookie
+//! (twitch.tv/activate) se abre en una ventana propia ([`ActivationWindow`], con el código y la
+//! alternativa del navegador) con esta misma sesión: si no la tiene, inicia sesión ahí, y con un
+//! solo inicio de sesión quedan conectados la cuenta y el chat. Los enlaces del chat se abren en el
+//! navegador del sistema. Que haya sesión se sabe por la cookie
 //! `auth-token` de Twitch: solo se mira si existe, nunca su valor.
 
 use std::cell::{Cell, RefCell};
@@ -24,7 +25,9 @@ use webkit6::{
     WebProcessTerminationReason, WebView, WebsiteDataTypes,
 };
 
+use super::activation::ActivationWindow;
 use super::{Viewer, ViewerEvent};
+use crate::widgets;
 
 /// Fondo de la vista mientras carga, el del chat oscuro de Twitch (evita un destello blanco).
 const LOADING_BACKGROUND: gdk::RGBA = gdk::RGBA::new(0.094, 0.094, 0.106, 1.0);
@@ -42,7 +45,7 @@ struct Inner {
     session: NetworkSession,
     events: Box<dyn Fn(ViewerEvent)>,
     /// Ventana de la página de activación abierta, con su vista.
-    activation: RefCell<Option<(gtk::Window, WebView)>>,
+    activation: RefCell<Option<(ActivationWindow, WebView)>>,
     /// Página de activación que se muestra (con el código ya puesto).
     activation_uri: RefCell<String>,
     /// Último estado de la sesión que se avisó al panel.
@@ -172,11 +175,9 @@ impl Inner {
     /// hasta que el panel la cierra (la conexión terminó) o la cierra el usuario.
     fn open_activation(self: &Rc<Self>, uri: &str, user_code: &str) {
         *self.activation_uri.borrow_mut() = uri.to_string();
-        let title = format!("Iniciar sesión con Twitch · código {user_code}");
         if let Some((window, web)) = self.activation.borrow().as_ref() {
-            window.set_title(Some(&title));
             web.load_uri(uri);
-            window.present();
+            window.show(uri, user_code);
             return;
         }
         let web = WebView::builder().network_session(&self.session).build();
@@ -195,35 +196,19 @@ impl Inner {
                 }
             }
         });
-        let window = gtk::Window::builder()
-            .title(title)
-            .default_width(480)
-            .default_height(720)
-            .child(&web)
-            .build();
         // Por encima de Ajustes si la conexión se pidió desde allí (es modal).
-        if let Some(parent) = active_window().or_else(|| self.web.root().and_downcast()) {
-            window.set_transient_for(Some(&parent));
-        }
-        window.connect_close_request({
+        let parent = active_window().or_else(|| self.web.root().and_downcast());
+        let window = ActivationWindow::new(&web, parent.as_ref(), {
             let inner = Rc::downgrade(self);
-            move |w| {
+            move || {
                 if let Some(inner) = inner.upgrade() {
-                    let ours = inner
-                        .activation
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|(window, _)| window == w);
-                    if ours {
-                        inner.activation.replace(None);
-                        (inner.events)(ViewerEvent::ActivationClosed);
-                    }
+                    inner.activation.replace(None);
+                    (inner.events)(ViewerEvent::ActivationClosed);
                 }
-                glib::Propagation::Proceed
             }
         });
         web.load_uri(uri);
-        window.present();
+        window.show(uri, user_code);
         *self.activation.borrow_mut() = Some((window, web));
     }
 
@@ -292,7 +277,7 @@ fn chat_policy(
         return false;
     }
     decision.ignore();
-    open_outside(web, &uri);
+    widgets::open_uri(web, &uri);
     true
 }
 
@@ -314,7 +299,7 @@ fn activation_policy(web: &WebView, decision: &PolicyDecision, kind: PolicyDecis
         return false;
     }
     decision.ignore();
-    open_outside(web, &uri);
+    widgets::open_uri(web, &uri);
     true
 }
 
@@ -331,18 +316,6 @@ fn navigation(decision: &PolicyDecision, kind: PolicyDecisionType) -> Option<(St
         _ => return None,
     };
     Some((uri, link))
-}
-
-fn open_outside(web: &WebView, uri: &str) {
-    if !(uri.starts_with("https://") || uri.starts_with("http://")) {
-        return;
-    }
-    let parent = web.root().and_downcast::<gtk::Window>();
-    gtk::UriLauncher::new(uri).launch(parent.as_ref(), None::<&gio::Cancellable>, |r| {
-        if let Err(e) = r {
-            eprintln!("[tomate] abrir un enlace del chat: {e}");
-        }
-    });
 }
 
 /// Host y ruta de una URL HTTPS.
