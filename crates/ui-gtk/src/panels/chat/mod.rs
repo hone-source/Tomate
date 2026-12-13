@@ -1,15 +1,18 @@
-//! Panel del chat de Twitch, a la derecha de la ventana (regla 16): cabecera con el canal, estados
-//! sin canal y con el visor caído, y botones para recargar, cambiar el canal e iniciar o cerrar la
-//! sesión. El chat lo muestra un visor intercambiable ([`Viewer`]): hoy, el chat emergente de
-//! Twitch en WebKitGTK ([`webkit`]), en el que se escribe con su propio campo. Una página propia o
-//! un chat nativo de GTK lo sustituirían cambiando [`new_viewer`], sin tocar el panel, el núcleo ni
-//! Ajustes. El chat nunca entra en la emisión.
+//! Panel del chat de Twitch, a la derecha de la ventana (regla 16): cabecera con el canal, estado
+//! con el visor caído y botones para recargar y cerrar la sesión. El chat solo se muestra con la
+//! sesión iniciada y es siempre el de la cuenta con que se inicia: no se elige a mano. Sin sesión
+//! no hay nada que mostrar, y el panel lo avisa a la ventana ([`ChatOut::Available`]), que lo
+//! oculta junto con su botón. El chat lo muestra un visor intercambiable ([`Viewer`]): hoy, el chat
+//! emergente de Twitch en WebKitGTK ([`webkit`]), en el que se escribe con su propio campo. Una
+//! página propia o un chat nativo de GTK lo sustituirían cambiando [`new_viewer`], sin tocar el
+//! panel, el núcleo ni Ajustes. El chat nunca entra en la emisión.
 //!
-//! Iniciar sesión es conectar la cuenta de Twitch (regla 17), venga de aquí o de Ajustes: mientras
-//! el núcleo espera la autorización, el panel abre la página de activación en el visor, con su
-//! sesión, y la cierra cuando la conexión termina. Así un solo inicio de sesión trae el canal y la
-//! stream key y deja el chat listo para escribir. El visor se crea con el primer canal o al
-//! iniciar sesión, así que sin ninguno de los dos no arranca nada.
+//! Iniciar sesión es conectar la cuenta de Twitch (regla 17), desde Ajustes: mientras el núcleo
+//! espera la autorización, el panel abre la página de activación en el visor, con su sesión,
+//! aunque esté oculto, y la cierra cuando la conexión termina. Así un solo inicio de sesión trae el
+//! canal y la stream key y deja el chat listo para escribir. El visor se crea con el primer canal
+//! (para saber si hay sesión) o al iniciar sesión, así que sin ninguno de los dos no arranca nada,
+//! y solo carga la página del chat con sesión.
 
 mod webkit;
 
@@ -37,7 +40,8 @@ trait Viewer {
     fn open_activation(&self, uri: &str, user_code: &str);
     /// Cierra esa página: la conexión terminó o se canceló.
     fn close_activation(&self);
-    /// Cierra la sesión y borra lo que guardó.
+    /// Cierra la sesión y borra lo que guardó. El visor avisa con [`ViewerEvent::SignedIn`] y el
+    /// panel vacía entonces el chat.
     fn sign_out(&self);
 }
 
@@ -64,32 +68,30 @@ fn new_viewer(events: impl Fn(ViewerEvent) + 'static) -> Box<dyn Viewer> {
 pub enum ChatMsg {
     Snapshot(Arc<Snapshot>),
     Reload,
-    ChooseChannel,
-    /// Inicia sesión (conecta la cuenta) o la cierra, según el estado.
-    Session,
+    SignOut,
     Viewer(ViewerEvent),
 }
 
 #[derive(Debug)]
 pub enum ChatOut {
-    /// Abrir Ajustes en la página del chat.
-    ChooseChannel,
+    /// Hay (o ya no hay) chat que mostrar: sesión iniciada y canal.
+    Available(bool),
 }
 
 pub struct Chat {
     link: Rc<CoreLink>,
     channel: Option<String>,
-    /// Canal que muestra ahora el visor.
+    /// Canal que muestra ahora el visor: el del núcleo, solo con sesión.
     shown: Option<String>,
     failed: bool,
     /// El visor tiene sesión con la que escribir.
     signed_in: bool,
-    /// Hay Client ID: se puede iniciar sesión.
-    can_sign_in: bool,
+    /// Lo último que se avisó a la ventana con [`ChatOut::Available`].
+    available: bool,
     /// Página de activación abierta en el visor.
     activation: Option<String>,
     viewer: Option<Box<dyn Viewer>>,
-    /// Contenedor del visor, que se añade al llegar el primer canal.
+    /// Contenedor del visor, que se añade al crearlo.
     viewer_box: gtk::Box,
 }
 
@@ -120,34 +122,6 @@ impl Component for Chat {
             gtk::Stack {
                 set_vexpand: true,
 
-                add_named[Some("empty")] = &gtk::Box {
-                    set_orientation: gtk::Orientation::Vertical,
-                    set_spacing: 8,
-                    set_valign: gtk::Align::Center,
-                    set_margin_start: 12,
-                    set_margin_end: 12,
-
-                    gtk::Label {
-                        set_label: "Inicia sesión con Twitch para ver tu chat y escribir en él, o elige otro canal para solo leerlo.",
-                        set_wrap: true,
-                        set_justify: gtk::Justification::Center,
-                        add_css_class: "dim-label",
-                    },
-                    gtk::Button {
-                        set_label: "Iniciar sesión con Twitch",
-                        set_tooltip_text: Some("Trae tu canal y tu stream key, y deja el chat listo para escribir"),
-                        set_halign: gtk::Align::Center,
-                        add_css_class: "suggested-action",
-                        #[watch]
-                        set_sensitive: model.can_sign_in,
-                        connect_clicked => ChatMsg::Session,
-                    },
-                    gtk::Button {
-                        set_label: "Elegir canal…",
-                        set_halign: gtk::Align::Center,
-                        connect_clicked => ChatMsg::ChooseChannel,
-                    },
-                },
                 add_named[Some("failed")] = &gtk::Box {
                     set_orientation: gtk::Orientation::Vertical,
                     set_spacing: 8,
@@ -182,37 +156,15 @@ impl Component for Chat {
                     set_icon_name: "view-refresh-symbolic",
                     set_tooltip_text: Some("Recargar el chat"),
                     add_css_class: "flat",
-                    #[watch]
-                    set_sensitive: model.channel.is_some(),
                     connect_clicked => ChatMsg::Reload,
                 },
                 gtk::Button {
-                    set_icon_name: "document-edit-symbolic",
-                    set_tooltip_text: Some("Cambiar el canal"),
-                    add_css_class: "flat",
-                    connect_clicked => ChatMsg::ChooseChannel,
-                },
-                gtk::Button {
+                    set_label: "Cerrar sesión",
+                    set_tooltip_text: Some("Cierra la sesión del chat y borra lo que guardó"),
                     set_hexpand: true,
                     set_halign: gtk::Align::End,
                     add_css_class: "flat",
-                    #[watch]
-                    set_visible: model.channel.is_some(),
-                    #[watch]
-                    set_sensitive: model.signed_in || model.can_sign_in,
-                    #[watch]
-                    set_label: if model.signed_in {
-                        "Cerrar sesión"
-                    } else {
-                        "Iniciar sesión con Twitch"
-                    },
-                    #[watch]
-                    set_tooltip_text: Some(if model.signed_in {
-                        "Cierra la sesión del chat y borra lo que guardó"
-                    } else {
-                        "Trae tu canal y tu stream key, y deja el chat listo para escribir"
-                    }),
-                    connect_clicked => ChatMsg::Session,
+                    connect_clicked => ChatMsg::SignOut,
                 },
             },
         }
@@ -229,7 +181,7 @@ impl Component for Chat {
             shown: None,
             failed: false,
             signed_in: false,
-            can_sign_in: false,
+            available: false,
             activation: None,
             viewer: None,
             viewer_box: gtk::Box::default(),
@@ -244,35 +196,32 @@ impl Component for Chat {
         match msg {
             ChatMsg::Snapshot(s) => {
                 self.channel = s.chat_channel.clone();
-                let changed = self.channel != self.shown;
-                if changed {
-                    self.show(&sender);
+                // Con canal hace falta el visor para saber si hay sesión.
+                if self.channel.is_some() {
+                    self.viewer(&sender);
                 }
-                self.can_sign_in = s.twitch.available;
-                // Si el canal acaba de cambiar, el chat ya se está cargando con la sesión nueva.
+                let changed = self.sync(&sender);
+                // Si el chat acaba de cambiar, ya se está cargando con la sesión nueva.
                 self.sync_activation(&s.twitch.connection, !changed, &sender);
             }
             ChatMsg::Reload => {
                 self.failed = false;
-                match &self.viewer {
-                    Some(viewer) if self.shown.is_some() => viewer.reload(),
-                    _ => self.show(&sender),
+                if let Some(viewer) = &self.viewer
+                    && self.shown.is_some()
+                {
+                    viewer.reload();
                 }
             }
-            ChatMsg::ChooseChannel => {
-                let _ = sender.output(ChatOut::ChooseChannel);
-            }
-            ChatMsg::Session => {
-                if self.signed_in {
-                    if let Some(viewer) = &self.viewer {
-                        viewer.sign_out();
-                    }
-                } else {
-                    self.link.send(Command::ConnectTwitch);
+            ChatMsg::SignOut => {
+                if let Some(viewer) = &self.viewer {
+                    viewer.sign_out();
                 }
             }
             ChatMsg::Viewer(ViewerEvent::Failed) => self.failed = true,
-            ChatMsg::Viewer(ViewerEvent::SignedIn(on)) => self.signed_in = on,
+            ChatMsg::Viewer(ViewerEvent::SignedIn(on)) => {
+                self.signed_in = on;
+                self.sync(&sender);
+            }
             ChatMsg::Viewer(ViewerEvent::LoginRequested) => {
                 self.link.send(Command::ConnectTwitch);
             }
@@ -286,28 +235,33 @@ impl Component for Chat {
     }
 
     fn post_view() {
-        let page = match (&model.channel, model.failed) {
-            (None, _) => "empty",
-            (Some(_), true) => "failed",
-            (Some(_), false) => "viewer",
-        };
-        stack.set_visible_child_name(page);
+        stack.set_visible_child_name(if model.failed { "failed" } else { "viewer" });
     }
 }
 
 impl Chat {
-    /// Muestra el canal actual, creando el visor si aún no existe; sin canal, lo vacía.
-    fn show(&mut self, sender: &ComponentSender<Self>) {
-        self.failed = false;
-        self.shown = self.channel.clone();
-        match self.channel.clone() {
-            Some(channel) => self.viewer(sender).show(&channel),
-            None => {
-                if let Some(viewer) = &self.viewer {
-                    viewer.clear();
+    /// Carga el chat del canal si hay sesión, o lo vacía si no, y avisa a la ventana cuando cambia
+    /// si hay chat que mostrar. Devuelve si cambió el chat cargado.
+    fn sync(&mut self, sender: &ComponentSender<Self>) -> bool {
+        let wanted = self.channel.clone().filter(|_| self.signed_in);
+        let changed = wanted != self.shown;
+        if changed {
+            self.failed = false;
+            self.shown = wanted;
+            // Con sesión, el visor ya existe: es quien la detecta.
+            if let Some(viewer) = &self.viewer {
+                match &self.shown {
+                    Some(channel) => viewer.show(channel),
+                    None => viewer.clear(),
                 }
             }
         }
+        let available = self.shown.is_some();
+        if available != self.available {
+            self.available = available;
+            let _ = sender.output(ChatOut::Available(available));
+        }
+        changed
     }
 
     /// El visor, que se crea la primera vez que hace falta.

@@ -1,11 +1,10 @@
-//! Ajustes: lienzo, perfiles de codificación, destinos, canal del chat y cuenta de Twitch, en
-//! páginas con una barra lateral. Cada página es un componente que se sincroniza por su cuenta con
+//! Ajustes: lienzo, perfiles de codificación, destinos y cuenta de Twitch, en páginas con una
+//! barra lateral. Cada página es un componente que se sincroniza por su cuenta con
 //! la instantánea, y los cambios se aplican al momento. Con un destino transmitiendo, lo que no se
 //! puede cambiar en vivo (regla 8) se muestra bloqueado. Conectar la cuenta de Twitch rellena el
 //! canal y la stream key (regla 17).
 
 mod canvas;
-mod chat;
 mod destinations;
 mod encoding;
 mod twitch;
@@ -17,7 +16,6 @@ use gtk::prelude::*;
 use relm4::prelude::*;
 
 use self::canvas::CanvasPage;
-use self::chat::ChatPage;
 use self::destinations::DestinationsPage;
 use self::encoding::EncodingPage;
 use self::twitch::TwitchPage;
@@ -29,7 +27,6 @@ pub enum SettingsPage {
     Canvas,
     Encoding,
     Destinations,
-    Chat,
     Twitch,
 }
 
@@ -40,7 +37,6 @@ impl SettingsPage {
             SettingsPage::Canvas => "lienzo",
             SettingsPage::Encoding => "codificacion",
             SettingsPage::Destinations => "destinos",
-            SettingsPage::Chat => "chat",
             SettingsPage::Twitch => "twitch",
         }
     }
@@ -51,7 +47,6 @@ impl SettingsPage {
             SettingsPage::Canvas => "Lienzo",
             SettingsPage::Encoding => "Codificación",
             SettingsPage::Destinations => "Destinos",
-            SettingsPage::Chat => "Chat",
             SettingsPage::Twitch => "Cuenta de Twitch",
         }
     }
@@ -90,7 +85,6 @@ pub struct Settings {
     canvas: Controller<CanvasPage>,
     encoding: Controller<EncodingPage>,
     destinations: Controller<DestinationsPage>,
-    chat: Controller<ChatPage>,
     twitch: Controller<TwitchPage>,
 }
 
@@ -142,15 +136,11 @@ impl Component for Settings {
             destinations: DestinationsPage::builder()
                 .launch(link.clone())
                 .forward(sender.input_sender(), SettingsMsg::ShowPage),
-            chat: ChatPage::builder()
-                .launch(link.clone())
-                .forward(sender.input_sender(), SettingsMsg::ShowPage),
             twitch: TwitchPage::builder().launch(link).detach(),
         };
         model.add_page(SettingsPage::Canvas, model.canvas.widget());
         model.add_page(SettingsPage::Encoding, model.encoding.widget());
         model.add_page(SettingsPage::Destinations, model.destinations.widget());
-        model.add_page(SettingsPage::Chat, model.chat.widget());
         model.add_page(SettingsPage::Twitch, model.twitch.widget());
         if let Some(page) = page {
             model.show(page);

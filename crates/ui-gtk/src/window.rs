@@ -38,6 +38,8 @@ pub enum AppMsg {
     PreviewSelected(Option<Id>),
     /// Fuente seleccionada en la lista, para la vista previa.
     ListSelected(Option<Id>),
+    /// Hay (o ya no hay) chat que mostrar: solo con la sesión de Twitch iniciada.
+    ChatAvailable(bool),
 }
 
 /// Paneles y vista previa; solo existen si el núcleo arrancó.
@@ -150,7 +152,7 @@ impl Component for App {
             _chat: Chat::builder()
                 .launch(link.clone())
                 .forward(sender.input_sender(), |out| match out {
-                    ChatOut::ChooseChannel => AppMsg::OpenSettings(Some(SettingsPage::Chat)),
+                    ChatOut::Available(on) => AppMsg::ChatAvailable(on),
                 }),
         };
 
@@ -203,11 +205,12 @@ impl Component for App {
             .shrink_end_child(false)
             .build();
         // El botón muestra u oculta el chat (sin guardarlo); oculto, el `Paned` da todo el sitio
-        // a la vista previa. Empieza visible si hay canal.
+        // a la vista previa. Sin sesión de Twitch no hay chat ni botón: los dos aparecen cuando el
+        // panel avisa de que hay chat que mostrar.
         let chat_toggle = gtk::ToggleButton::builder()
             .label("Chat")
             .tooltip_text("Mostrar u ocultar el chat de Twitch")
-            .active(link.snapshot().chat_channel.is_some())
+            .visible(false)
             .build();
         chat_toggle
             .bind_property("active", &chat, "visible")
@@ -279,18 +282,14 @@ impl Component for App {
                     parts.mixer.emit(MixerMsg::Levels(l));
                 }
             }
-            AppMsg::Snapshot(s) => {
-                // Con el primer canal (por ejemplo, al conectar la cuenta de Twitch) se muestra
-                // el chat.
-                let first_channel = s.chat_channel.is_some()
-                    && self
-                        .snapshot
-                        .as_ref()
-                        .is_some_and(|old| old.chat_channel.is_none());
-                if first_channel && let Some(toggle) = &self.chat_toggle {
-                    toggle.set_active(true);
+            AppMsg::Snapshot(s) => self.snapshot = Some(s),
+            // Al empezar la sesión (o al abrir la app con ella) se muestra el chat; al cerrarla
+            // desaparecen el chat y su botón.
+            AppMsg::ChatAvailable(on) => {
+                if let Some(toggle) = &self.chat_toggle {
+                    toggle.set_visible(on);
+                    toggle.set_active(on);
                 }
-                self.snapshot = Some(s);
             }
             AppMsg::Tick => {}
             AppMsg::GoLive => {

@@ -1,6 +1,8 @@
 //! Página Cuenta de Twitch (regla 17): conectarla trae el canal del chat y la stream key del
-//! destino de Twitch. La ventana de Twitch la abre el panel del chat, que sigue la conexión; aquí
-//! se ve el código y se ofrece abrir la página de autorización en el navegador del sistema.
+//! destino de Twitch. Es el único sitio donde se inicia sesión: sin sesión, el panel del chat no se
+//! muestra. La ventana de Twitch la abre el panel del chat, que sigue la conexión aunque esté
+//! oculto; aquí se ve el código y se ofrece abrir la página de autorización en el navegador del
+//! sistema.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -48,7 +50,7 @@ impl Component for TwitchPage {
                 add_css_class: "heading",
             },
             gtk::Label {
-                set_label: "Un solo inicio de sesión: en la ventana de Twitch que se abre entras con tu cuenta y autorizas a Jito. Jito trae el nombre de tu canal para el chat y tu stream key para el destino de Twitch (que se crea si no hay ninguno) y los guarda (la key, en el almacén de secretos), y el chat queda con tu sesión para escribir hasta que la cierres. El acceso a la API no se guarda: se usa una vez y se revoca.",
+                set_label: "Un solo inicio de sesión: en la ventana de Twitch que se abre entras con tu cuenta y autorizas a Jito. Jito trae el nombre de tu canal para el chat y tu stream key para el destino de Twitch (que se crea si no hay ninguno) y los guarda (la key, en el almacén de secretos), y el chat de tu canal aparece a la derecha, con tu sesión para escribir, hasta que la cierres. Sin sesión no se muestra ningún chat. El acceso a la API no se guarda: se usa una vez y se revoca.",
                 set_xalign: 0.0,
                 set_wrap: true,
                 add_css_class: "caption",
@@ -91,7 +93,7 @@ impl Component for TwitchPage {
                 },
                 gtk::Button {
                     set_label: "Abrir en tu navegador",
-                    set_tooltip_text: Some("Si no puedes entrar en la ventana de Twitch de Jito: se conecta la cuenta, pero el chat no queda con tu sesión"),
+                    set_tooltip_text: Some("Si no puedes entrar en la ventana de Twitch de Jito: se conecta la cuenta, pero el chat no queda con tu sesión y no se muestra"),
                     add_css_class: "flat",
                     #[watch]
                     set_visible: matches!(model.twitch.connection, TwitchConnection::Waiting { .. }),

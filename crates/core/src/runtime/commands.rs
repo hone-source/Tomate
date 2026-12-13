@@ -121,7 +121,6 @@ impl Core {
             Command::SetVolume { source, db } => self.edit(|d| d.set_volume(&source, db)),
             Command::SetMuted { source, muted } => self.edit(|d| d.set_muted(&source, muted)),
             Command::SetCanvas(c) => self.edit(|d| d.set_canvas(c)),
-            Command::SetChatChannel(c) => self.edit(|d| d.set_chat_channel(c)),
             Command::ConnectTwitch => self.connect_twitch(),
             Command::CancelTwitch => {
                 self.cancel_twitch();

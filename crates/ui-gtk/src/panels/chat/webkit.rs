@@ -122,7 +122,8 @@ impl Viewer for WebKitViewer {
         self.inner.close_activation();
     }
 
-    /// Borra todo lo que guardó la sesión (cookies, almacenamiento y caché) y recarga el chat.
+    /// Borra todo lo que guardó la sesión (cookies, almacenamiento y caché). Sin la cookie de
+    /// Twitch, el panel vacía el chat.
     fn sign_out(&self) {
         let Some(data) = self.inner.session.website_data_manager() else {
             return;
@@ -139,7 +140,6 @@ impl Viewer for WebKitViewer {
                     eprintln!("[tomate] borrar la sesión del chat: {e}");
                 }
                 if let Some(inner) = inner.get_ref().upgrade() {
-                    inner.web.reload();
                     inner.check_session();
                 }
             },

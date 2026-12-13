@@ -344,8 +344,6 @@ pub enum Command {
         muted: bool,
     },
     SetCanvas(Canvas),
-    /// Canal de Twitch del panel del chat; `None` o vacío lo quita.
-    SetChatChannel(Option<String>),
     /// Conecta la cuenta de Twitch: el núcleo pide un código, espera a que el usuario autorice a
     /// Jito con él y guarda el canal y la stream key. Una conexión en curso empieza
     /// de nuevo.

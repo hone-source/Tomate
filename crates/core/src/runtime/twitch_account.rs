@@ -79,9 +79,7 @@ impl Core {
                 return;
             }
         };
-        self.notice(format!(
-            "Cuenta de Twitch «{account}» conectada: el chat muestra su canal"
-        ));
+        self.notice(format!("Cuenta de Twitch «{account}» conectada"));
         // `key_stored` avisa cuando la key queda guardada.
         if let Err(e) = self.set_key(destination, key) {
             self.notice(format!("No se guardó la stream key de Twitch: {e}"));
