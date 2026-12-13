@@ -5,7 +5,8 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use tomate_protocol::engine::{Capabilities, VideoPath};
 
-/// Propiedad de pad del `vacompositor` parcheado (`patches/gst-plugins-bad/`).
+/// Propiedad de pad del `vacompositor` parcheado (`patches/gst-plugins-bad/`). El mismo parche
+/// recorta al lienzo las fuentes que se salen de él: su presencia indica las dos cosas.
 pub(crate) const PREMULTIPLIED_ALPHA: &str = "premultiplied-alpha";
 
 /// Imprescindibles en cualquier ruta.

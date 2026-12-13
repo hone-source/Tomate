@@ -1,0 +1,184 @@
+diff --git a/sys/va/gstvacompositor.c b/sys/va/gstvacompositor.c
+index e46aa63..f820176 100644
+--- a/sys/va/gstvacompositor.c
++++ b/sys/va/gstvacompositor.c
+@@ -80,6 +80,7 @@ struct _GstVaCompositorPad
+   gint width;
+   gint height;
+   gdouble alpha;
++  gboolean premultiplied_alpha;
+ 
+   GstCaps *sinkpad_caps;
+   GstVideoInfo sinkpad_info;
+@@ -98,6 +99,7 @@ enum
+   PROP_PAD_WIDTH,
+   PROP_PAD_HEIGHT,
+   PROP_PAD_ALPHA,
++  PROP_PAD_PREMULTIPLIED_ALPHA,
+ };
+ 
+ #define DEFAULT_PAD_XPOS    0
+@@ -105,6 +107,7 @@ enum
+ #define DEFAULT_PAD_WIDTH   0
+ #define DEFAULT_PAD_HEIGHT  0
+ #define DEFAULT_PAD_ALPHA   1.0
++#define DEFAULT_PAD_PREMULTIPLIED_ALPHA FALSE
+ 
+ G_DEFINE_TYPE (GstVaCompositorPad, gst_va_compositor_pad,
+     GST_TYPE_VIDEO_AGGREGATOR_PAD);
+@@ -131,6 +134,9 @@ gst_va_compositor_pad_get_property (GObject * object, guint prop_id,
+     case PROP_PAD_ALPHA:
+       g_value_set_double (value, self->alpha);
+       break;
++    case PROP_PAD_PREMULTIPLIED_ALPHA:
++      g_value_set_boolean (value, self->premultiplied_alpha);
++      break;
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+       break;
+@@ -160,6 +166,9 @@ gst_va_compositor_pad_set_property (GObject * object, guint prop_id,
+     case PROP_PAD_ALPHA:
+       self->alpha = g_value_get_double (value);
+       break;
++    case PROP_PAD_PREMULTIPLIED_ALPHA:
++      self->premultiplied_alpha = g_value_get_boolean (value);
++      break;
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+       break;
+@@ -191,6 +200,7 @@ gst_va_compositor_pad_init (GstVaCompositorPad * self)
+   self->width = DEFAULT_PAD_WIDTH;
+   self->height = DEFAULT_PAD_HEIGHT;
+   self->alpha = DEFAULT_PAD_ALPHA;
++  self->premultiplied_alpha = DEFAULT_PAD_PREMULTIPLIED_ALPHA;
+ 
+   self->sinkpad_caps = NULL;
+ }
+@@ -228,6 +238,11 @@ gst_va_compositor_pad_class_init (GstVaCompositorPadClass * klass)
+       g_param_spec_double ("alpha", "Alpha", "Alpha of the picture", 0.0, 1.0,
+           DEFAULT_PAD_ALPHA,
+           G_PARAM_READWRITE | GST_PARAM_CONTROLLABLE | G_PARAM_STATIC_STRINGS));
++  g_object_class_install_property (gobject_class, PROP_PAD_PREMULTIPLIED_ALPHA,
++      g_param_spec_boolean ("premultiplied-alpha", "Premultiplied alpha",
++          "The picture carries premultiplied alpha and is blended per pixel "
++          "(if the driver supports it)", DEFAULT_PAD_PREMULTIPLIED_ALPHA,
++          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+ 
+   /* Don't use mapped video frames.  Handle video buffers directly */
+   vaggpad_class->prepare_frame = NULL;
+@@ -900,6 +915,40 @@ struct _GstVaCompositorSampleGenerator
+   GstVaComposeSample sample;
+ };
+ 
++/* Clips one axis of a sample to [0, limit): the output span is cut to the output
++ * frame and the input span by the same proportion, rounded to whole pixels.
++ * With an output region partly outside the target surface (a picture that
++ * sticks out of the canvas) the Mesa radeonsi driver hangs the GPU compute
++ * queue (AMD Granite Ridge, GStreamer 1.28.6). Returns FALSE when nothing of
++ * the sample is left inside the output frame. */
++static gboolean
++_clip_axis (gint64 limit, gint64 * in_pos, gint64 * in_len, gint64 * out_pos,
++    gint64 * out_len)
++{
++  gint64 start, end, in_start, in_end;
++
++  if (*in_len <= 0 || *out_len <= 0)
++    return FALSE;
++
++  start = MAX (*out_pos, 0);
++  end = MIN (*out_pos + *out_len, limit);
++  if (end <= start)
++    return FALSE;
++  if (start == *out_pos && end == *out_pos + *out_len)
++    return TRUE;
++
++  in_start = *in_pos + ((start - *out_pos) * *in_len + *out_len / 2) / *out_len;
++  in_end = *in_pos + ((end - *out_pos) * *in_len + *out_len / 2) / *out_len;
++  in_end = CLAMP (in_end, *in_pos + 1, *in_pos + *in_len);
++  in_start = CLAMP (in_start, *in_pos, in_end - 1);
++
++  *in_pos = in_start;
++  *in_len = in_end - in_start;
++  *out_pos = start;
++  *out_len = end - start;
++  return TRUE;
++}
++
+ static GstVaComposeSample *
+ gst_va_compositor_sample_next (gpointer data)
+ {
+@@ -910,8 +959,13 @@ gst_va_compositor_sample_next (gpointer data)
+   GstBuffer *buf;
+   GstFlowReturn res;
+   GstVideoCropMeta *crop = NULL;
++  gint64 in_x, in_y, in_w, in_h, out_x, out_y, out_w, out_h;
++  gdouble alpha;
++  gboolean premultiplied_alpha;
++  GstVideoInfo *out_info;
+ 
+   generator = (GstVaCompositorSampleGenerator *) data;
++  out_info = &GST_VIDEO_AGGREGATOR (generator->comp)->info;
+ 
+   /* at the end of the generator? */
+   while (generator->current) {
+@@ -941,27 +995,48 @@ gst_va_compositor_sample_next (gpointer data)
+     crop = gst_buffer_get_video_crop_meta (buf);
+ 
+     GST_OBJECT_LOCK (vaggpad);
++    in_x = crop ? crop->x : 0;
++    in_y = crop ? crop->y : 0;
++    in_w = crop ? crop->width : GST_VIDEO_INFO_WIDTH (&vaggpad->info);
++    in_h = crop ? crop->height : GST_VIDEO_INFO_HEIGHT (&vaggpad->info);
++    out_x = pad->xpos;
++    out_y = pad->ypos;
++    out_w = (pad->width == DEFAULT_PAD_WIDTH)
++        ? GST_VIDEO_INFO_WIDTH (&vaggpad->info) : pad->width;
++    out_h = (pad->height == DEFAULT_PAD_HEIGHT)
++        ? GST_VIDEO_INFO_HEIGHT (&vaggpad->info) : pad->height;
++    alpha = pad->alpha;
++    premultiplied_alpha = pad->premultiplied_alpha;
++    GST_OBJECT_UNLOCK (vaggpad);
++
++    /* Nothing of it inside the output frame: skip it. */
++    if (!_clip_axis (GST_VIDEO_INFO_WIDTH (out_info), &in_x, &in_w, &out_x,
++            &out_w)
++        || !_clip_axis (GST_VIDEO_INFO_HEIGHT (out_info), &in_y, &in_h,
++            &out_y, &out_h)) {
++      gst_buffer_unref (buf);
++      continue;
++    }
++
+     /* *INDENT-OFF* */
+     generator->sample = (GstVaComposeSample) {
+       .buffer = buf,
+       .input_region = (VARectangle) {
+-        .x = crop ? crop->x : 0,
+-        .y = crop ? crop->y : 0,
+-        .width = crop ? crop->width : GST_VIDEO_INFO_WIDTH (&vaggpad->info),
+-        .height = crop ? crop->height : GST_VIDEO_INFO_HEIGHT (&vaggpad->info),
++        .x = in_x,
++        .y = in_y,
++        .width = in_w,
++        .height = in_h,
+       },
+       .output_region = (VARectangle) {
+-        .x = pad->xpos,
+-        .y = pad->ypos,
+-        .width = (pad->width == DEFAULT_PAD_WIDTH)
+-            ? GST_VIDEO_INFO_WIDTH (&vaggpad->info) : pad->width,
+-        .height = (pad->height == DEFAULT_PAD_HEIGHT)
+-            ? GST_VIDEO_INFO_HEIGHT (&vaggpad->info) : pad->height,
++        .x = out_x,
++        .y = out_y,
++        .width = out_w,
++        .height = out_h,
+       },
+-      .alpha = pad->alpha,
++      .alpha = alpha,
++      .premultiplied_alpha = premultiplied_alpha,
+     };
+     /* *INDENT-ON* */
+-    GST_OBJECT_UNLOCK (vaggpad);
+ 
+     return &generator->sample;
+   }

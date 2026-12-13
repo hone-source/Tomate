@@ -55,10 +55,12 @@ modules:
       - type: dir
         path: third_party/cef-158.0.6/cef_linux_x86_64/158.0.6/cef_linux_x86_64
 
-  # Plugin `va` de GStreamer con alfa premultiplicado en vacompositor (hito 2): sin él las fuentes
-  # web se ven opacas. Solo se instala el plugin, que enlaza con las bibliotecas de GStreamer del
-  # runtime: la versión del tarball tiene que ser la del runtime (1.28.6 en GNOME 51).
-  - name: gst-va-premultiplied
+  # Plugin `va` de GStreamer con el parche de vacompositor: alfa premultiplicado (hito 2; sin él las
+  # fuentes web se ven opacas) y recorte al lienzo de las fuentes que se salen de él (sin él, el
+  # driver de AMD cuelga la GPU; 12 de diciembre de 2026). Solo se instala el plugin, que enlaza
+  # con las bibliotecas de GStreamer del runtime: la versión del tarball tiene que ser la del
+  # runtime (1.28.6 en GNOME 51).
+  - name: gst-va-patched
     buildsystem: simple
     build-commands:
       - meson setup _build . --prefix=/app --buildtype=release -Dauto_features=disabled -Dva=enabled
@@ -70,7 +72,7 @@ modules:
         url: https://gstreamer.freedesktop.org/src/gst-plugins-bad/gst-plugins-bad-1.28.6.tar.xz
         sha256: 6636f2c2289ceda52c4aba971338c81e2b5780d3381bd3673c1c116ec87587c3
       - type: patch
-        path: patches/gst-plugins-bad/vacompositor-premultiplied-alpha.patch
+        path: patches/gst-plugins-bad/vacompositor.patch
 
   - name: tomate
     buildsystem: simple

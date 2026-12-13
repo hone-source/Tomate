@@ -1,8 +1,9 @@
 #!/bin/sh
-# Compila el plugin `va` de GStreamer con el parche de alfa premultiplicado de `vacompositor`
-# (patches/gst-plugins-bad/) dentro del SDK y lo deja en target/gst-plugins/, que `tools/sdk` pone en
-# GST_PLUGIN_PATH. Sin el parche, `vacompositor` ignora el alfa por píxel y las fuentes web se ven
-# opacas (hito 2). La versión tiene que ser la del GStreamer del SDK.
+# Compila el plugin `va` de GStreamer con el parche de `vacompositor` (patches/gst-plugins-bad/)
+# dentro del SDK y lo deja en target/gst-plugins/, que `tools/sdk` pone en GST_PLUGIN_PATH. Sin el
+# parche, `vacompositor` ignora el alfa por píxel (las fuentes web se ven opacas, hito 2) y pasa al
+# driver la zona de una fuente que se sale del lienzo sin recortarla, con lo que el driver de AMD
+# cuelga la GPU (12 de diciembre de 2026). La versión tiene que ser la del GStreamer del SDK.
 # Uso: tools/gst-va
 set -eu
 
@@ -45,4 +46,4 @@ mkdir -p "$root/target/gst-plugins"
 cp "$build/out/sys/va/libgstva.so" "$root/target/gst-plugins/libgstva.so"
 "$root/tools/sdk" sh -c 'gst-inspect-1.0 vacompositor | grep -q premultiplied-alpha' ||
     { echo "El plugin compilado no expone premultiplied-alpha" >&2; exit 1; }
-echo "Plugin va con alfa premultiplicado en target/gst-plugins/libgstva.so"
+echo "Plugin va con el parche de vacompositor en target/gst-plugins/libgstva.so"
