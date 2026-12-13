@@ -1,5 +1,5 @@
 //! Panel del chat de Twitch, a la derecha de la ventana (regla 16): cabecera con el canal, estado
-//! con el visor caído y botones para recargar y cerrar la sesión. El chat solo se muestra con la
+//! con el visor caído y un botón para recargar. El chat solo se muestra con la
 //! sesión iniciada y es siempre el de la cuenta con que se inicia: no se elige a mano. Sin sesión
 //! no hay nada que mostrar, y el panel lo avisa a la ventana ([`ChatOut::Available`]), que lo
 //! oculta junto con su botón. El chat lo muestra un visor intercambiable ([`Viewer`]): hoy, el chat
@@ -13,6 +13,12 @@
 //! canal y la stream key y deja el chat listo para escribir. El visor se crea con el primer canal
 //! (para saber si hay sesión) o al iniciar sesión, así que sin ninguno de los dos no arranca nada,
 //! y solo carga la página del chat con sesión.
+//!
+//! Para el usuario hay una sola sesión, y solo se cierra en Ajustes, que lo pide al panel a través
+//! de la ventana ([`ChatMsg::SignOut`]): el panel borra la sesión del visor y olvida la cuenta y el
+//! canal; la stream key se queda en su destino. El panel avisa a la ventana de si el visor tiene
+//! sesión ([`ChatOut::SignedIn`]), para que Ajustes la muestre: el núcleo no sabe nada de ella
+//! (regla 16).
 
 mod activation;
 mod webkit;
@@ -69,6 +75,7 @@ fn new_viewer(events: impl Fn(ViewerEvent) + 'static) -> Box<dyn Viewer> {
 pub enum ChatMsg {
     Snapshot(Arc<Snapshot>),
     Reload,
+    /// Cierra la sesión de Twitch
     SignOut,
     Viewer(ViewerEvent),
 }
@@ -77,6 +84,8 @@ pub enum ChatMsg {
 pub enum ChatOut {
     /// Hay (o ya no hay) chat que mostrar: sesión iniciada y canal.
     Available(bool),
+    /// El visor tiene (o ya no tiene) sesión de Twitch, haya canal o no.
+    SignedIn(bool),
 }
 
 pub struct Chat {
@@ -159,14 +168,6 @@ impl Component for Chat {
                     add_css_class: "flat",
                     connect_clicked => ChatMsg::Reload,
                 },
-                gtk::Button {
-                    set_label: "Cerrar sesión",
-                    set_tooltip_text: Some("Cierra la sesión del chat y borra lo que guardó"),
-                    set_hexpand: true,
-                    set_halign: gtk::Align::End,
-                    add_css_class: "flat",
-                    connect_clicked => ChatMsg::SignOut,
-                },
             },
         }
     }
@@ -213,15 +214,21 @@ impl Component for Chat {
                     viewer.reload();
                 }
             }
+            // Una sola sesión para el usuario: se abandona la conexión en curso (el visor cierra su
+            // página sin avisar), se borra la sesión del visor y se olvidan la cuenta y el canal.
             ChatMsg::SignOut => {
+                self.activation = None;
+                self.link.send(Command::CancelTwitch);
                 if let Some(viewer) = &self.viewer {
                     viewer.sign_out();
                 }
+                self.link.send(Command::ForgetTwitch);
             }
             ChatMsg::Viewer(ViewerEvent::Failed) => self.failed = true,
             ChatMsg::Viewer(ViewerEvent::SignedIn(on)) => {
                 self.signed_in = on;
                 self.sync(&sender);
+                let _ = sender.output(ChatOut::SignedIn(on));
             }
             ChatMsg::Viewer(ViewerEvent::LoginRequested) => {
                 self.link.send(Command::ConnectTwitch);

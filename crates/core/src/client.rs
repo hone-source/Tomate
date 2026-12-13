@@ -349,7 +349,8 @@ pub enum Command {
     /// de nuevo.
     ConnectTwitch,
     CancelTwitch,
-    /// Olvida el nombre de la cuenta; el canal y la stream key se quedan.
+    /// Olvida la cuenta y el canal del chat (la UI lo envía al cerrar sesión); la stream key se
+    /// queda en su destino, porque sigue sirviendo para emitir.
     ForgetTwitch,
     UpdateProfile(Profile),
     AddDestination,

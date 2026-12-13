@@ -14,12 +14,12 @@ use tomate_core::{PreviewImage, PreviewSink};
 
 use crate::core_link::CoreLink;
 use crate::labels;
-use crate::panels::chat::{Chat, ChatOut};
+use crate::panels::chat::{Chat, ChatMsg, ChatOut};
 use crate::panels::mixer::{Mixer, MixerMsg};
 use crate::panels::scenes::Scenes;
 use crate::panels::sources::{Sources, SourcesMsg, SourcesOut};
 use crate::preview::{Preview, PreviewInit, PreviewMsg, PreviewOut};
-use crate::settings::{Settings, SettingsInit, SettingsMsg, SettingsPage};
+use crate::settings::{Settings, SettingsInit, SettingsMsg, SettingsOut, SettingsPage};
 use crate::toasts::Toasts;
 use crate::widgets::hms;
 
@@ -40,6 +40,10 @@ pub enum AppMsg {
     ListSelected(Option<Id>),
     /// Hay (o ya no hay) chat que mostrar: solo con la sesión de Twitch iniciada.
     ChatAvailable(bool),
+    /// El chat tiene (o ya no tiene) sesión de Twitch; Ajustes la muestra.
+    ChatSignedIn(bool),
+    /// Ajustes pide cerrar la sesión de Twitch, que cierra el chat.
+    SignOut,
 }
 
 /// Paneles y vista previa; solo existen si el núcleo arrancó.
@@ -48,7 +52,7 @@ struct Parts {
     _scenes: Controller<Scenes>,
     sources: Controller<Sources>,
     mixer: Controller<Mixer>,
-    _chat: Controller<Chat>,
+    chat: Controller<Chat>,
 }
 
 pub struct App {
@@ -59,6 +63,8 @@ pub struct App {
     settings: Option<Controller<Settings>>,
     /// Botón de la cabecera que muestra u oculta el chat.
     chat_toggle: Option<gtk::ToggleButton>,
+    /// El chat tiene sesión de Twitch (lo avisa el panel), para Ajustes.
+    chat_signed_in: bool,
 }
 
 #[derive(Debug)]
@@ -122,6 +128,7 @@ impl Component for App {
                     parts: None,
                     settings: None,
                     chat_toggle: None,
+                    chat_signed_in: false,
                 };
                 return ComponentParts { model, widgets };
             }
@@ -149,10 +156,11 @@ impl Component for App {
                 },
             ),
             mixer: Mixer::builder().launch(link.clone()).detach(),
-            _chat: Chat::builder()
+            chat: Chat::builder()
                 .launch(link.clone())
                 .forward(sender.input_sender(), |out| match out {
                     ChatOut::Available(on) => AppMsg::ChatAvailable(on),
+                    ChatOut::SignedIn(on) => AppMsg::ChatSignedIn(on),
                 }),
         };
 
@@ -195,7 +203,7 @@ impl Component for App {
             .margin_top(4)
             .margin_bottom(4)
             .build();
-        chat.append(parts._chat.widget());
+        chat.append(parts.chat.widget());
         let center = gtk::Paned::builder()
             .orientation(gtk::Orientation::Horizontal)
             .start_child(&right)
@@ -266,6 +274,7 @@ impl Component for App {
             parts: Some(parts),
             settings: None,
             chat_toggle: Some(chat_toggle),
+            chat_signed_in: false,
         };
         ComponentParts { model, widgets }
     }
@@ -291,6 +300,17 @@ impl Component for App {
                     toggle.set_active(on);
                 }
             }
+            AppMsg::ChatSignedIn(on) => {
+                self.chat_signed_in = on;
+                if let Some(settings) = &self.settings {
+                    settings.emit(SettingsMsg::SignedIn(on));
+                }
+            }
+            AppMsg::SignOut => {
+                if let Some(parts) = &self.parts {
+                    parts.chat.emit(ChatMsg::SignOut);
+                }
+            }
             AppMsg::Tick => {}
             AppMsg::GoLive => {
                 if link.snapshot().is_live() {
@@ -310,8 +330,12 @@ impl Component for App {
                             link,
                             parent: root.clone().upcast(),
                             page,
+                            signed_in: self.chat_signed_in,
                         })
-                        .forward(sender.input_sender(), |_| AppMsg::SettingsClosed);
+                        .forward(sender.input_sender(), |out| match out {
+                            SettingsOut::Closed => AppMsg::SettingsClosed,
+                            SettingsOut::SignOut => AppMsg::SignOut,
+                        });
                     self.settings = Some(settings);
                 }
             },

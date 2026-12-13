@@ -66,17 +66,21 @@ pub fn video_path(s: &Snapshot) -> String {
     }
 }
 
-/// Estado de la cuenta de Twitch, en Ajustes.
-pub fn twitch_status(t: &Twitch) -> String {
+/// Estado de la sesión de Twitch, en Ajustes: la cuenta conectada (del núcleo) junto con la sesión
+/// del chat (`signed_in`, del panel del chat). Para el usuario es una sola.
+pub fn twitch_status(t: &Twitch, signed_in: bool) -> String {
     match (&t.connection, &t.account) {
         (TwitchConnection::Requesting, _) => "Pidiendo un código a Twitch…".into(),
         (TwitchConnection::Waiting { .. }, _) => {
             "Autoriza a Jito en la ventana de Twitch que se ha abierto.".into()
         }
+        (TwitchConnection::Idle, Some(account)) if signed_in => {
+            format!("Sesión iniciada como «{account}».")
+        }
         (TwitchConnection::Idle, Some(account)) => format!(
-            "Canal y stream key traídos de la cuenta «{account}». Si cambias la key en Twitch, \
-             vuelve a iniciar sesión para traerla."
+            "Cuenta «{account}» conectada, pero el chat no tiene tu sesión: inicia sesión aquí, \
+             en Jito, para verlo y escribir en él."
         ),
-        (TwitchConnection::Idle, None) => "Sin conectar.".into(),
+        (TwitchConnection::Idle, None) => "Sin sesión.".into(),
     }
 }

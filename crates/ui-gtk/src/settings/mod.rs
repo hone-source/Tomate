@@ -18,7 +18,7 @@ use relm4::prelude::*;
 use self::canvas::CanvasPage;
 use self::destinations::DestinationsPage;
 use self::encoding::EncodingPage;
-use self::twitch::TwitchPage;
+use self::twitch::{TwitchPage, TwitchPageInit, TwitchPageMsg, TwitchPageOut};
 use crate::core_link::CoreLink;
 
 /// Páginas de Ajustes.
@@ -64,6 +64,8 @@ pub struct SettingsInit {
     pub parent: gtk::Window,
     /// Página que se abre; por defecto, la primera.
     pub page: Option<SettingsPage>,
+    /// El chat tiene sesión de Twitch (lo sabe el panel del chat, no el núcleo).
+    pub signed_in: bool,
 }
 
 #[derive(Debug)]
@@ -72,11 +74,15 @@ pub enum SettingsMsg {
     Present(Option<SettingsPage>),
     /// Pasa a otra página sin volver a presentar la ventana.
     ShowPage(SettingsPage),
+    /// El chat tiene (o ya no tiene) sesión de Twitch.
+    SignedIn(bool),
 }
 
 #[derive(Debug)]
 pub enum SettingsOut {
     Closed,
+    /// Cerrar la sesión de Twitch: la cierra el panel del chat, que tiene la sesión.
+    SignOut,
 }
 
 pub struct Settings {
@@ -128,7 +134,12 @@ impl Component for Settings {
         root: Self::Root,
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
-        let SettingsInit { link, parent, page } = init;
+        let SettingsInit {
+            link,
+            parent,
+            page,
+            signed_in,
+        } = init;
         let model = Settings {
             stack: gtk::Stack::new(),
             canvas: CanvasPage::builder().launch(link.clone()).detach(),
@@ -136,7 +147,11 @@ impl Component for Settings {
             destinations: DestinationsPage::builder()
                 .launch(link.clone())
                 .forward(sender.input_sender(), SettingsMsg::ShowPage),
-            twitch: TwitchPage::builder().launch(link).detach(),
+            twitch: TwitchPage::builder()
+                .launch(TwitchPageInit { link, signed_in })
+                .forward(sender.output_sender(), |out| match out {
+                    TwitchPageOut::SignOut => SettingsOut::SignOut,
+                }),
         };
         model.add_page(SettingsPage::Canvas, model.canvas.widget());
         model.add_page(SettingsPage::Encoding, model.encoding.widget());
@@ -160,6 +175,7 @@ impl Component for Settings {
                 root.present();
             }
             SettingsMsg::ShowPage(page) => self.show(page),
+            SettingsMsg::SignedIn(on) => self.twitch.emit(TwitchPageMsg::SignedIn(on)),
         }
     }
 }

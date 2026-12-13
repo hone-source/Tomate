@@ -128,7 +128,7 @@ impl Core {
             }
             Command::ForgetTwitch => self.edit(|d| {
                 d.settings.twitch_account = None;
-                Ok(None)
+                d.set_chat_channel(None)
             }),
             Command::UpdateProfile(p) => self.edit(|d| d.update_profile(p)),
             Command::AddDestination => self.edit(|d| d.add_destination()),
