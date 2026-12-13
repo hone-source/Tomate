@@ -14,6 +14,7 @@ use tomate_protocol::engine::{
 };
 
 use crate::ctx::{Ctx, Event, bus_error, log};
+use crate::probe::PREMULTIPLIED_ALPHA;
 
 mod levels;
 pub(crate) mod preview;
@@ -35,6 +36,10 @@ pub(crate) struct Production {
     atee: gst::Element,
     pub path: VideoPath,
     pub canvas: CanvasSpec,
+    /// `vacompositor` sin el parche de `patches/gst-plugins-bad/`: pasa al driver la zona de una
+    /// fuente que se sale del lienzo sin recortarla, y el driver de AMD cuelga la GPU (medido el
+    /// 12 de diciembre de 2026). Las fuentes se ajustan entonces al lienzo (ver `Link`).
+    pub clamp_to_canvas: bool,
     /// Base time de `P`: el eje de running time común a todos los pipelines del motor.
     pub base_time: gst::ClockTime,
     /// Distingue los errores de un `P` ya destruido de los del actual.
@@ -151,9 +156,19 @@ impl Production {
         // El fondo va siempre debajo de todo. `videoaggregator` le da `zorder` 1 (el número de
         // pads tras añadirlo), y con un empate el orden depende de la historia de la lista: una
         // fuente en z 1 que se ocultaba (z 0) y volvía quedaba debajo del fondo, en negro.
-        comp.static_pad("sink_0")
-            .ok_or("el compositor no tiene el pad del fondo")?
-            .set_property("zorder", 0u32);
+        let background = comp
+            .static_pad("sink_0")
+            .ok_or("el compositor no tiene el pad del fondo")?;
+        background.set_property("zorder", 0u32);
+        // El parche de `vacompositor` añade a la vez la propiedad de alfa y el recorte al lienzo.
+        let clamp_to_canvas =
+            path == VideoPath::Va && background.find_property(PREMULTIPLIED_ALPHA).is_none();
+        if clamp_to_canvas {
+            log(
+                "vacompositor sin el parche (`tools/gst-va`): las fuentes que se salgan del lienzo \
+                 se ajustarán a él, deformadas, para no colgar la GPU",
+            );
+        }
         if let Err(e) = pipeline.set_state(gst::State::Playing) {
             // Sin pasar a NULL, soltarlo dejaría encoders y superficies VA sin liberar.
             let _ = pipeline.set_state(gst::State::Null);
@@ -173,6 +188,7 @@ impl Production {
             atee,
             path,
             canvas: canvas.clone(),
+            clamp_to_canvas,
             base_time,
             generation,
             started: Instant::now(),

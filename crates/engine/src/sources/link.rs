@@ -14,7 +14,7 @@ use std::time::Instant;
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
-use tomate_protocol::engine::SourceSpec;
+use tomate_protocol::engine::{Rect, SourceSpec};
 
 use crate::ctx::log;
 use crate::probe::PREMULTIPLIED_ALPHA;
@@ -58,6 +58,9 @@ pub(crate) struct Link {
     video: bool,
     /// Vídeo con alfa premultiplicado.
     premultiplied: bool,
+    /// Lienzo (ancho, alto) al que se ajusta el rect cuando el `vacompositor` no trae el parche
+    /// (ver `Production::clamp_to_canvas`).
+    clamp: Option<(i32, i32)>,
     /// Cuándo volvió a verse la fuente (para medir el primer frame).
     shown_at: Mutex<Option<Instant>>,
     slot: Mutex<Slot>,
@@ -92,6 +95,10 @@ impl Link {
             },
             video,
             premultiplied,
+            clamp: (video && prod.clamp_to_canvas).then(|| {
+                let c = &prod.canvas;
+                (c.width as i32, c.height as i32)
+            }),
             shown_at: Mutex::new(None),
             slot: Mutex::new(Slot::default()),
             layout: Mutex::new(layout),
@@ -319,20 +326,48 @@ impl Link {
     fn apply_layout(&self, pad: &gst::Pad, layout: &Layout) {
         if self.video {
             if let Some(v) = layout.video {
-                pad.set_property("xpos", v.rect.x);
-                pad.set_property("ypos", v.rect.y);
-                pad.set_property("width", v.rect.width as i32);
-                pad.set_property("height", v.rect.height as i32);
+                // Sin el parche, la parte que se sale del lienzo colgaría la GPU: se pinta solo lo
+                // que queda dentro, deformado, y nada si queda entera fuera.
+                let (rect, visible) = match self.clamp.map(|(w, h)| clamp_to_canvas(v.rect, w, h)) {
+                    Some(Some(r)) => (r, v.shown),
+                    Some(None) => (OUTSIDE_CANVAS, false),
+                    None => (v.rect, v.shown),
+                };
+                pad.set_property("xpos", rect.x);
+                pad.set_property("ypos", rect.y);
+                pad.set_property("width", rect.width as i32);
+                pad.set_property("height", rect.height as i32);
                 // El orden de apilado se fija siempre de forma explícita (spike 2, hallazgo 4).
                 // El 0 es del fondo de `P`: ninguna fuente puede empatar con él.
                 pad.set_property("zorder", v.z.saturating_add(1));
-                pad.set_property("alpha", if v.shown { 1.0f64 } else { 0.0 });
+                pad.set_property("alpha", if visible { 1.0f64 } else { 0.0 });
             }
         } else if let Some(a) = layout.audio {
             pad.set_property("volume", a.volume);
             pad.set_property("mute", !a.shown);
         }
     }
+}
+
+/// Pad de una fuente entera fuera del lienzo cuando se ajusta a él: un píxel con alfa 0.
+const OUTSIDE_CANVAS: Rect = Rect {
+    x: 0,
+    y: 0,
+    width: 1,
+    height: 1,
+};
+
+/// Parte de `r` dentro de un lienzo de `w`×`h`, o `None` si queda entera fuera.
+fn clamp_to_canvas(r: Rect, w: i32, h: i32) -> Option<Rect> {
+    let (x0, y0) = (r.x.max(0), r.y.max(0));
+    let x1 = (i64::from(r.x) + i64::from(r.width)).min(i64::from(w));
+    let y1 = (i64::from(r.y) + i64::from(r.height)).min(i64::from(h));
+    (x1 > i64::from(x0) && y1 > i64::from(y0)).then(|| Rect {
+        x: x0,
+        y: y0,
+        width: (x1 - i64::from(x0)) as u32,
+        height: (y1 - i64::from(y0)) as u32,
+    })
 }
 
 fn is_dmabuf(caps: &gst::CapsRef) -> bool {
