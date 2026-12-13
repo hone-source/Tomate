@@ -1,6 +1,6 @@
-//! Página Destinos: nombre, servidor, perfil y stream key de cada destino. Con el destino
-//! transmitiendo, su servidor y su perfil no se tocan (regla 8), y la key va al núcleo en un solo
-//! sentido (regla 9).
+//! Página Destinos: nombre, servidor, perfil, stream key y, en los de Twitch, pista VOD de cada
+//! destino. Con el destino transmitiendo, su servidor, su perfil y su pista VOD no se tocan
+//! (regla 8), y la key va al núcleo en un solo sentido (regla 9).
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -122,9 +122,10 @@ impl DestinationsPage {
 pub enum DestMsg {
     NameEdited(String),
     UrlEdited(String),
-    /// Aplica nombre, URL y perfil, que van juntos en una orden.
+    /// Aplica nombre, URL, perfil y pista VOD, que van juntos en una orden.
     Apply,
     Profile(u32),
+    Vod(bool),
     /// La key se envía al núcleo y no vuelve nunca a la UI (regla 9).
     Key(Secret),
     Remove,
@@ -141,7 +142,10 @@ pub struct DestGroup {
     profile_names: Vec<String>,
     profile: u32,
     has_key: bool,
-    /// Transmitiendo: servidor y perfil no se tocan (regla 8).
+    /// El servidor es de Twitch: se ofrece la pista VOD.
+    twitch: bool,
+    twitch_vod: bool,
+    /// Transmitiendo: servidor, perfil y pista VOD no se tocan (regla 8).
     enabled: bool,
 }
 
@@ -150,6 +154,8 @@ impl DestGroup {
         self.name = d.name.clone();
         self.profile = index_of(&self.profile_ids, &d.profile);
         self.has_key = d.has_key;
+        self.twitch = d.twitch;
+        self.twitch_vod = d.twitch_vod;
         self.enabled = d.enabled;
     }
 
@@ -160,7 +166,7 @@ impl DestGroup {
         }
     }
 
-    fn send_details(&mut self, profile: u32) {
+    fn send_details(&mut self, profile: u32, twitch_vod: bool) {
         let Some(profile) = self.profile_ids.get(profile as usize).cloned() else {
             return;
         };
@@ -169,12 +175,13 @@ impl DestGroup {
             return;
         };
         let (name, url) = (self.name_text.clone(), self.url_text.trim().to_string());
-        if name != d.name || url != d.url || profile != d.profile {
+        if name != d.name || url != d.url || profile != d.profile || twitch_vod != d.twitch_vod {
             self.link.send(Command::UpdateDestination {
                 id: self.id.clone(),
                 name,
                 url,
                 profile,
+                twitch_vod,
             });
         }
         self.refresh();
@@ -221,7 +228,7 @@ impl FactoryComponent for DestGroup {
                 add_css_class: "dim-label",
                 #[watch]
                 set_label: if self.enabled {
-                    "Transmitiendo: detén el destino para cambiar el servidor o el perfil"
+                    "Transmitiendo: detén el destino para cambiar el servidor, el perfil o la pista VOD"
                 } else {
                     "La stream key se guarda en el almacén de secretos del sistema y no se vuelve a mostrar"
                 },
@@ -321,6 +328,33 @@ impl FactoryComponent for DestGroup {
                         }
                     },
                 },
+                attach[1, 4, 2, 1] = &gtk::CheckButton {
+                    set_label: Some("Pista VOD de Twitch"),
+                    set_tooltip_text: Some(
+                        "Envía una segunda mezcla de audio que Twitch guarda en la VOD en vez del \
+                         audio del directo",
+                    ),
+                    #[watch]
+                    set_visible: self.twitch,
+                    #[watch]
+                    set_sensitive: !self.enabled,
+                    #[watch]
+                    #[block_signal(vod_toggled)]
+                    set_active: self.twitch_vod,
+                    connect_toggled[sender] => move |c| {
+                        let _ = sender.input_sender().send(DestMsg::Vod(c.is_active()));
+                    } @vod_toggled,
+                },
+                attach[1, 5, 2, 1] = &gtk::Label {
+                    set_xalign: 0.0,
+                    set_wrap: true,
+                    add_css_class: "caption",
+                    add_css_class: "dim-label",
+                    set_label: "La VOD se guarda sin las fuentes que marques con «Pista VOD» en \
+                                sus propiedades (por ejemplo, la música)",
+                    #[watch]
+                    set_visible: self.twitch && self.twitch_vod,
+                },
             },
         }
     }
@@ -340,6 +374,8 @@ impl FactoryComponent for DestGroup {
             profile_names: profiles.into_iter().map(|p| p.1).collect(),
             profile: gtk::INVALID_LIST_POSITION,
             has_key: d.has_key,
+            twitch: d.twitch,
+            twitch_vod: d.twitch_vod,
             enabled: d.enabled,
         };
         group.set(&d);
@@ -350,8 +386,9 @@ impl FactoryComponent for DestGroup {
         match msg {
             DestMsg::NameEdited(text) => self.name_text = text,
             DestMsg::UrlEdited(text) => self.url_text = text,
-            DestMsg::Apply => self.send_details(self.profile),
-            DestMsg::Profile(i) => self.send_details(i),
+            DestMsg::Apply => self.send_details(self.profile, self.twitch_vod),
+            DestMsg::Profile(i) => self.send_details(i, self.twitch_vod),
+            DestMsg::Vod(on) => self.send_details(self.profile, on),
             DestMsg::Key(key) => {
                 self.link.send(Command::SetStreamKey {
                     destination: self.id.clone(),

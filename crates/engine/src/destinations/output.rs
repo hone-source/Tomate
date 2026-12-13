@@ -1,5 +1,9 @@
 //! Pipeline de salida de un destino: `appsrc` (H.264 y AAC ya codificados) → `flvmux` →
 //! `rtmp2sink`. Cada destino tiene el suyo, independiente de los demás (regla 12).
+//!
+//! Con la pista VOD, el muxer es `eflvmux` (Enhanced RTMP v2): el programa va en la pista de audio
+//! 0, en el formato clásico, y la mezcla de la VOD en la pista 1, como audio multipista. Es lo
+//! que envía OBS desde la versión 30.2 para la pista VOD de Twitch.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,6 +30,8 @@ pub(crate) struct Output {
     dsink: gst::Element,
     v: gst_app::AppSrc,
     a: gst_app::AppSrc,
+    /// Pista VOD, si la lleva.
+    vod_src: Option<gst_app::AppSrc>,
     /// pts (running time de `P`) del primer keyframe entregado: la salida arranca en un keyframe
     /// con su propia línea de tiempo.
     offset: Mutex<Option<gst::ClockTime>>,
@@ -41,23 +47,35 @@ pub(crate) struct Output {
 
 impl Output {
     /// Crea el pipeline sin arrancarlo. `location` lleva la key: se fija como propiedad y no
-    /// aparece en ninguna descripción ni registro.
+    /// aparece en ninguna descripción ni registro. Con `vod_caps`, la salida lleva la pista VOD.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         name: &str,
         location: &str,
         vcaps: &gst::Caps,
         acaps: &gst::Caps,
+        vod_caps: Option<&gst::Caps>,
         venc: VideoEncoding,
         aenc: AudioEncoding,
         clock: gst::Clock,
         base: gst::ClockTime,
     ) -> Result<Arc<Output>, String> {
-        let desc = "flvmux name=mux streamable=true ! \
-                    rtmp2sink name=dsink async-connect=true timeout=5 sync=false \
-                    appsrc name=v format=time ! h264parse ! mux. \
-                    appsrc name=a format=time ! aacparse ! mux.";
-        let pipeline = gst::parse::launch(desc)
+        let sink = "rtmp2sink name=dsink async-connect=true timeout=5 sync=false";
+        let desc = if vod_caps.is_some() {
+            format!(
+                "eflvmux name=mux streamable=true ! {sink} \
+                 appsrc name=v format=time ! h264parse ! mux.video \
+                 appsrc name=a format=time ! aacparse ! mux.audio \
+                 appsrc name=vod format=time ! aacparse ! mux.audio_1"
+            )
+        } else {
+            format!(
+                "flvmux name=mux streamable=true ! {sink} \
+                 appsrc name=v format=time ! h264parse ! mux. \
+                 appsrc name=a format=time ! aacparse ! mux."
+            )
+        };
+        let pipeline = gst::parse::launch(&desc)
             .map_err(|e| format!("pipeline de salida: {e}"))?
             .downcast::<gst::Pipeline>()
             .map_err(|_| "pipeline de salida: no es un pipeline".to_string())?;
@@ -73,6 +91,11 @@ impl Output {
         let (v, a) = (get("v"), get("a"));
         v.set_caps(Some(vcaps));
         a.set_caps(Some(acaps));
+        let vod_src = vod_caps.map(|c| {
+            let s = get("vod");
+            s.set_caps(Some(c));
+            s
+        });
         let out = Arc::new(Output {
             name: name.to_string(),
             venc,
@@ -81,6 +104,7 @@ impl Output {
             dsink: dsink.clone(),
             v,
             a,
+            vod_src,
             offset: Mutex::new(None),
             dropping: AtomicBool::new(false),
             drop_since: AtomicU64::new(0),
@@ -175,6 +199,15 @@ impl Output {
         let off = *self.offset.lock().unwrap();
         if let Some(b) = off.and_then(|o| Self::rebased(buf, o)) {
             let _ = self.a.push_buffer(b);
+        }
+    }
+
+    /// Audio de la mezcla de la VOD, con la misma línea de tiempo que el del programa.
+    pub fn push_vod(&self, buf: &gst::Buffer) {
+        let Some(src) = &self.vod_src else { return };
+        let off = *self.offset.lock().unwrap();
+        if let Some(b) = off.and_then(|o| Self::rebased(buf, o)) {
+            let _ = src.push_buffer(b);
         }
     }
 }

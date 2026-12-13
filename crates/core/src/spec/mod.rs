@@ -1,6 +1,6 @@
 //! Modelo del spec del motor con revisión por objeto (sección 6) y validación de los campos
-//! inmutables en vivo (regla 8). Mientras se transmite no cambian ni el lienzo ni
-//! nada de lo que usa un destino activo (servidor, perfil y codificación): cambiarlo obligaría a
+//! inmutables en vivo (regla 8). Mientras se transmite no cambian ni el lienzo ni nada de lo que
+//! usa un destino activo (servidor, perfil, pista VOD y codificación): cambiarlo obligaría a
 //! reiniciar la salida y cortaría la emisión. El bitrate solo cambiará en vivo con el bitrate
 //! dinámico del motor (sección 8).
 
@@ -32,7 +32,7 @@ pub enum Immutable {
     CanvasFps,
     /// Codificación de un perfil que usa un destino activo.
     Profile(Id),
-    /// Servidor, perfil o uso de key de un destino activo.
+    /// Servidor, perfil, uso de key o pista VOD de un destino activo.
     Destination(Id),
 }
 
@@ -172,7 +172,8 @@ impl SpecModel {
     }
 
     /// Regla 8: con un destino transmitiendo no cambian resolución ni fps del lienzo, y de cada
-    /// destino activo no cambian su servidor, su perfil ni la codificación de ese perfil.
+    /// destino activo no cambian su servidor, su perfil, su pista VOD ni la codificación de ese
+    /// perfil.
     fn validate(&self, new: &EngineSpec) -> Result<(), SpecError> {
         if !self.is_live() {
             return Ok(());
@@ -194,7 +195,9 @@ impl SpecModel {
             let Some(n) = new.destinations.iter().find(|n| n.id == d.id) else {
                 continue;
             };
-            if (&n.url, &n.profile, n.uses_key) != (&d.url, &d.profile, d.uses_key) {
+            if (&n.url, &n.profile, n.uses_key, n.vod_track)
+                != (&d.url, &d.profile, d.uses_key, d.vod_track)
+            {
                 return Err(SpecError::ImmutableWhileLive(Immutable::Destination(
                     d.id.clone(),
                 )));

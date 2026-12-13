@@ -1,0 +1,57 @@
+# Pista VOD de Twitch con `tomate-dev`. Dos tonos: «musica» (440 Hz) suena en el directo pero no
+# va a la VOD, y «voz» (1000 Hz) va a las dos. El destino «local» lleva la pista VOD a un
+# receptor de `tools/rtmp-sink` (puerto 19352) y «sinvod» es un destino igual sin ella (19353).
+# «twitch» emite de verdad en el canal de la key de TOMATE_DEV_KEY_TWITCH: solo con `start twitch`.
+
+[canvas]
+width = 1920
+height = 1080
+fps = 30
+
+[program]
+scene = "principal"
+
+[[sources]]
+id = "barras"
+kind = { type = "test_video", pattern = "smpte", width = 1280, height = 720 }
+
+[[sources]]
+id = "musica"
+kind = { type = "test_audio", freq_hz = 440 }
+
+[[sources]]
+id = "voz"
+kind = { type = "test_audio", freq_hz = 1000 }
+
+[[scenes]]
+id = "principal"
+items = [
+    { source = "barras", z = 1 },
+    { source = "musica", vod = false },
+    { source = "voz" },
+]
+
+[[profiles]]
+id = "1080p"
+video = { codec = "h264", width = 1920, height = 1080, bitrate_kbps = 6000, keyframe_interval_s = 2 }
+audio = { codec = "aac", bitrate_kbps = 160 }
+
+[[destinations]]
+id = "local"
+url = "rtmp://127.0.0.1:19352/live/key"
+uses_key = false
+profile = "1080p"
+vod_track = true
+
+[[destinations]]
+id = "sinvod"
+url = "rtmp://127.0.0.1:19353/live/key"
+uses_key = false
+profile = "1080p"
+
+[[destinations]]
+id = "twitch"
+url = "rtmp://live.twitch.tv/app"
+uses_key = true
+profile = "1080p"
+vod_track = true

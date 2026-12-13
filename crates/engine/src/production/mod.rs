@@ -1,6 +1,7 @@
-//! Pipeline de producción `P` (sección 5): compositor, mezclador de audio y una rama de
-//! codificación por cada codificación distinta en uso. Los destinos con la misma codificación
-//! comparten la rama (regla 13). Compositor y encoders van en el mismo pipeline (regla 11).
+//! Pipeline de producción `P` (sección 5): compositor, dos mezcladores de audio (el del programa y
+//! el de la pista VOD) y una rama de codificación por cada codificación distinta en uso. Los
+//! destinos con la misma codificación comparten la rama (regla 13). Compositor y encoders van en
+//! el mismo pipeline (regla 11).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, mpsc};
@@ -28,12 +29,25 @@ pub(crate) use self::router::Router;
 pub(crate) const AUDIO_CAPS: &str =
     "audio/x-raw,format=F32LE,rate=48000,channels=2,layout=interleaved";
 
+/// Mezcla de audio de la que sale una rama de codificación.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum AudioMix {
+    /// La del programa: lo que se oye en el directo.
+    Program,
+    /// La de la pista VOD: el programa sin las fuentes que no van a la VOD.
+    Vod,
+}
+
 pub(crate) struct Production {
     pub pipeline: gst::Pipeline,
     pub comp: gst::Element,
     pub amix: gst::Element,
+    /// Mezclador de la pista VOD. Está siempre: así activar la VOD en un destino no reenlaza
+    /// ninguna fuente, y una fuente que sale de la VOD solo silencia su pad.
+    pub vmix: gst::Element,
     vtee: gst::Element,
     atee: gst::Element,
+    vodtee: gst::Element,
     pub path: VideoPath,
     pub canvas: CanvasSpec,
     /// `vacompositor` sin el parche de `patches/gst-plugins-bad/`: pasa al driver la zona de una
@@ -46,7 +60,7 @@ pub(crate) struct Production {
     pub generation: u64,
     pub started: Instant,
     video: HashMap<VideoEncoding, Branch>,
-    audio: HashMap<AudioEncoding, Branch>,
+    audio: HashMap<(AudioEncoding, AudioMix), Branch>,
     pub router: Arc<Router>,
     /// Fuente a la que pertenece cada grupo de elementos de `P` (por prefijo de nombre).
     pub owners: SourceOwners,
@@ -110,14 +124,18 @@ impl Production {
                    video/x-raw,format=AYUV,width={w},height={h},framerate={fps}/1 ! comp."
             ),
         };
-        // El `level` de la mezcla mide lo que llega a los encoders, tras el volumen de cada fuente.
+        // El `level` de la mezcla del programa mide lo que llega a los encoders, tras el volumen de
+        // cada fuente. La de la VOD no se mide y lleva su propia base de silencio, como la del
+        // programa.
         let interval = LEVEL_INTERVAL_MS * 1_000_000;
         let desc = format!(
             "{video} \
              audiomixer name=amix ! {AUDIO_CAPS} ! \
                level name={PROGRAM_LEVEL} interval={interval} post-messages=true ! \
                tee name=at allow-not-linked=true \
-             audiotestsrc is-live=true wave=silence ! {AUDIO_CAPS} ! amix."
+             audiotestsrc is-live=true wave=silence ! {AUDIO_CAPS} ! amix. \
+             audiomixer name=vmix ! {AUDIO_CAPS} ! tee name=vodt allow-not-linked=true \
+             audiotestsrc is-live=true wave=silence ! {AUDIO_CAPS} ! vmix."
         );
         let pipeline = gst::parse::launch(&desc)
             .map_err(|e| format!("pipeline de producción: {e}"))?
@@ -152,7 +170,8 @@ impl Production {
             gst::BusSyncReply::Drop
         });
         let el = |n: &str| pipeline.by_name(n).unwrap();
-        let (comp, amix, vtee, atee) = (el("comp"), el("amix"), el("vt"), el("at"));
+        let (comp, amix, vmix) = (el("comp"), el("amix"), el("vmix"));
+        let (vtee, atee, vodtee) = (el("vt"), el("at"), el("vodt"));
         // El fondo va siempre debajo de todo. `videoaggregator` le da `zorder` 1 (el número de
         // pads tras añadirlo), y con un empate el orden depende de la historia de la lista: una
         // fuente en z 1 que se ocultaba (z 0) y volvía quedaba debajo del fondo, en negro.
@@ -184,8 +203,10 @@ impl Production {
             pipeline,
             comp,
             amix,
+            vmix,
             vtee,
             atee,
+            vodtee,
             path,
             canvas: canvas.clone(),
             clamp_to_canvas,
@@ -247,9 +268,10 @@ impl Production {
         Ok(())
     }
 
-    /// Asegura que existe la rama de codificación de audio `enc`.
-    pub fn ensure_audio(&mut self, enc: &AudioEncoding) -> Result<(), String> {
-        if self.audio.contains_key(enc) {
+    /// Asegura que existe la rama de codificación de audio `enc` de la mezcla `mix`.
+    pub fn ensure_audio(&mut self, enc: &AudioEncoding, mix: AudioMix) -> Result<(), String> {
+        let key = (enc.clone(), mix);
+        if self.audio.contains_key(&key) {
             return Ok(());
         }
         // El audio nunca se sacrifica: cola normal, sin pérdida.
@@ -259,15 +281,19 @@ impl Production {
             enc.bitrate_kbps * 1000
         );
         let router = self.router.clone();
-        let key = enc.clone();
-        let branch = self.add_branch(&self.atee, &desc, None, move |sample| {
-            router.on_audio(&key, sample)
+        let tee = match mix {
+            AudioMix::Program => &self.atee,
+            AudioMix::Vod => &self.vodtee,
+        };
+        let k = key.clone();
+        let branch = self.add_branch(tee, &desc, None, move |sample| {
+            router.on_audio(&k.0, k.1, sample)
         })?;
         log(format!(
-            "rama de audio creada: AAC {} kbps",
+            "rama de audio creada: AAC {} kbps ({mix:?})",
             enc.bitrate_kbps
         ));
-        self.audio.insert(enc.clone(), branch);
+        self.audio.insert(key, branch);
         Ok(())
     }
 
@@ -275,7 +301,7 @@ impl Production {
     pub fn retain_branches(
         &mut self,
         video: &HashSet<VideoEncoding>,
-        audio: &HashSet<AudioEncoding>,
+        audio: &HashSet<(AudioEncoding, AudioMix)>,
     ) {
         let drop_v: Vec<_> = self
             .video
@@ -300,11 +326,15 @@ impl Production {
             .collect();
         for k in drop_a {
             let b = self.audio.remove(&k).unwrap();
-            self.remove_branch(&self.atee, b);
-            self.router.forget_audio(&k);
+            let tee = match k.1 {
+                AudioMix::Program => &self.atee,
+                AudioMix::Vod => &self.vodtee,
+            };
+            self.remove_branch(tee, b);
+            self.router.forget_audio(&k.0, k.1);
             log(format!(
-                "rama de audio retirada: AAC {} kbps",
-                k.bitrate_kbps
+                "rama de audio retirada: AAC {} kbps ({:?})",
+                k.0.bitrate_kbps, k.1
             ));
         }
     }

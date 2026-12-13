@@ -1,5 +1,6 @@
-//! Propiedades de una fuente: nombre, modo de actividad y lo propio de cada tipo. Los cambios se
-//! aplican al pulsar «Aplicar». Ventana modal con una cuadrícula de etiquetas y controles.
+//! Propiedades de una fuente: nombre, modo de actividad, la marca «Pista VOD» de las que tienen
+//! audio y lo propio de cada tipo. Los cambios se aplican al pulsar «Aplicar». Ventana modal con
+//! una cuadrícula de etiquetas y controles.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -35,6 +36,8 @@ pub struct Properties {
     id: Id,
     name: gtk::Entry,
     activity: gtk::DropDown,
+    /// Marca «Pista VOD» (solo fuentes con audio) y si la fuente entraba en la VOD al abrir.
+    vod: Option<(gtk::CheckButton, bool)>,
     /// Lee de los controles la parte propia del tipo de fuente.
     read_kind: Box<dyn Fn() -> SourceKind>,
 }
@@ -82,6 +85,7 @@ impl Component for Properties {
                 id: source,
                 name: gtk::Entry::new(),
                 activity: gtk::DropDown::from_strings(&[]),
+                vod: None,
                 read_kind: Box::new(|| SourceKind::Microphone),
             };
             return ComponentParts { model, widgets: () };
@@ -116,6 +120,21 @@ impl Component for Properties {
                 .build();
             field(&general, 2, "Estado", &label);
         }
+        // Marcada, la fuente queda fuera de la VOD: la casilla muestra lo contrario de `in_vod`.
+        let vod = src.kind.has_audio().then(|| {
+            let check = gtk::CheckButton::builder()
+                .label("Pista VOD")
+                .active(!src.in_vod)
+                .build();
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            column.append(&check);
+            column.append(&note(
+                "Marcada, se oye en el directo pero no queda en la VOD de Twitch (para la música). \
+                 Solo cuenta en los destinos con la «Pista VOD de Twitch»",
+            ));
+            field(&general, 3, "", &column);
+            (check, src.in_vod)
+        });
         content.append(&general);
 
         let specific = form();
@@ -265,6 +284,7 @@ impl Component for Properties {
             id: src.id,
             name,
             activity,
+            vod,
             read_kind,
         };
         ComponentParts { model, widgets: () }
@@ -279,9 +299,19 @@ impl Component for Properties {
                     activity: Activity::ALL[self.activity.selected() as usize],
                     kind: (self.read_kind)(),
                 });
-                if ok {
-                    root.close();
+                if !ok {
+                    return;
                 }
+                if let Some((check, was_in_vod)) = &self.vod {
+                    let in_vod = !check.is_active();
+                    if in_vod != *was_in_vod {
+                        self.link.send(Command::SetInVod {
+                            source: self.id.clone(),
+                            in_vod,
+                        });
+                    }
+                }
+                root.close();
             }
             PropertiesMsg::Cancel => root.close(),
         }

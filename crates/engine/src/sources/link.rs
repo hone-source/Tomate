@@ -6,6 +6,10 @@
 //! una superficie VA y lo mezclaba en cada tick igualmente: soltarlo ahorra unos 10 puntos de CPU
 //! y 15 de GPU con tres fuentes de 1080p ocultas (medido el 11 de diciembre de 2026, sección 5).
 //! El audio oculto sigue enlazado y en silencio.
+//!
+//! El audio entra en las dos mezclas de `P`: la del programa y la de la pista VOD. Un `tee` tras su
+//! `level` reparte la cadena en dos colas, una a cada mezclador; la que sale de la VOD solo
+//! silencia su pad, sin reenlazar nada.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,9 +30,11 @@ use crate::scene::Layout;
 struct Slot {
     appsrc: Option<gst_app::AppSrc>,
     caps: Option<gst::Caps>,
-    /// Elementos entre el `appsrc` y el pad del mezclador.
+    /// Elementos entre el `appsrc` y los pads de los mezcladores.
     chain: Vec<gst::Element>,
     pad: Option<gst::Pad>,
+    /// Pad del mezclador de la VOD (solo audio).
+    vod_pad: Option<gst::Pad>,
     /// Último frame de un vídeo oculto, con sus *caps*: al volver a verse, el pad se enlaza con él
     /// en el momento (ver `Link::set_layout`).
     hidden_frame: Option<(gst::Buffer, gst::Caps)>,
@@ -54,6 +60,8 @@ pub(crate) struct Link {
     prod: gst::Pipeline,
     /// Compositor o mezclador de `P`.
     mixer: gst::Element,
+    /// Mezclador de la VOD (solo audio).
+    vod_mixer: Option<gst::Element>,
     /// Vídeo: suelta su pad mientras la fuente está oculta y descarta los buffers.
     video: bool,
     /// Vídeo con alfa premultiplicado.
@@ -93,6 +101,7 @@ impl Link {
             } else {
                 prod.amix.clone()
             },
+            vod_mixer: (!video).then(|| prod.vmix.clone()),
             video,
             premultiplied,
             clamp: (video && prod.clamp_to_canvas).then(|| {
@@ -212,7 +221,7 @@ impl Link {
             }
         }
         if let Some(pad) = slot.pad.as_ref() {
-            self.apply_layout(pad, &layout);
+            self.apply_layout(pad, slot.vod_pad.as_ref(), &layout);
         }
     }
 
@@ -232,22 +241,20 @@ impl Link {
 
     fn unlink_slot(&self, slot: &mut Slot) {
         let appsrc = slot.appsrc.take();
-        let pad = slot.pad.take();
+        let pads = [slot.pad.take(), slot.vod_pad.take()];
         let chain = std::mem::take(&mut slot.chain);
         slot.caps = None;
         // Una fuente que se calla (un archivo terminado, una página sin enlace) no puede volver a
         // enlazarse con un frame guardado: dejaría un pad sin datos en el compositor.
         slot.hidden_frame = None;
         let Some(appsrc) = appsrc else { return };
-        let tail = chain
-            .last()
-            .and_then(|e| e.static_pad("src"))
-            .or_else(|| appsrc.static_pad("src"));
-        if let (Some(tail), Some(pad)) = (tail, pad.as_ref()) {
-            let _ = tail.unlink(pad);
-        }
-        if let Some(pad) = pad {
-            self.mixer.release_request_pad(&pad);
+        for pad in pads.into_iter().flatten() {
+            if let Some(peer) = pad.peer() {
+                let _ = peer.unlink(&pad);
+            }
+            if let Some(mixer) = pad.parent_element() {
+                mixer.release_request_pad(&pad);
+            }
         }
         let _ = appsrc.set_state(gst::State::Null);
         for e in &chain {
@@ -297,12 +304,29 @@ impl Link {
             // Mide ya en el formato del mezclador y antes del volumen de su pad (antes del fader).
             chain.push(make_level(&format!("{}-nivel", self.prefix))?);
         }
-        let all: Vec<&gst::Element> = std::iter::once(&head).chain(chain.iter()).collect();
-        self.prod
-            .add_many(all.iter().copied())
-            .map_err(|e| e.to_string())?;
-        slot.chain = chain.clone();
-        gst::Element::link_many(all.iter().copied()).map_err(|e| e.to_string())?;
+        let mut all: Vec<gst::Element> = std::iter::once(head).chain(chain).collect();
+        self.prod.add_many(all.iter()).map_err(|e| e.to_string())?;
+        slot.chain = all[1..].to_vec();
+        gst::Element::link_many(all.iter()).map_err(|e| e.to_string())?;
+        let mut tail = all.last().unwrap().clone();
+        let mut vod_tail = None;
+        if let Some(vmix) = &self.vod_mixer {
+            // Tras su `level`, el audio se reparte entre la mezcla del programa y la de la VOD, con
+            // una cola en cada rama para que un mezclador no frene al otro.
+            let tee = make("tee", &format!("{}-reparto", self.prefix))?;
+            let queue = make("queue", &format!("{}-cola", self.prefix))?;
+            let vod_queue = make("queue", &format!("{}-colavod", self.prefix))?;
+            let extra = [tee, queue, vod_queue];
+            self.prod.add_many(&extra).map_err(|e| e.to_string())?;
+            slot.chain.extend(extra.iter().cloned());
+            let [tee, queue, vod_queue] = extra;
+            tail.link(&tee).map_err(|e| e.to_string())?;
+            tee.link(&queue).map_err(|e| e.to_string())?;
+            tee.link(&vod_queue).map_err(|e| e.to_string())?;
+            all.extend([tee, queue.clone(), vod_queue.clone()]);
+            tail = queue;
+            vod_tail = Some((vmix, vod_queue));
+        }
         let pad = self
             .mixer
             .request_pad_simple("sink_%u")
@@ -314,16 +338,31 @@ impl Link {
         if self.premultiplied && pad.find_property(PREMULTIPLIED_ALPHA).is_some() {
             pad.set_property(PREMULTIPLIED_ALPHA, true);
         }
-        self.apply_layout(&pad, &self.layout.lock().unwrap());
-        let tail = all.last().unwrap().static_pad("src").unwrap();
-        tail.link(&pad).map_err(|e| format!("{e:?}"))?;
+        if let Some((vmix, _)) = &vod_tail {
+            slot.vod_pad = Some(
+                vmix.request_pad_simple("sink_%u")
+                    .ok_or("el mezclador de la VOD no da un pad nuevo")?,
+            );
+        }
+        self.apply_layout(&pad, slot.vod_pad.as_ref(), &self.layout.lock().unwrap());
+        let link = |from: &gst::Element, to: &gst::Pad| {
+            from.static_pad("src")
+                .unwrap()
+                .link(to)
+                .map(|_| ())
+                .map_err(|e| format!("{e:?}"))
+        };
+        link(&tail, &pad)?;
+        if let (Some((_, vod_queue)), Some(vod_pad)) = (&vod_tail, slot.vod_pad.as_ref()) {
+            link(vod_queue, vod_pad)?;
+        }
         for e in &all {
             e.sync_state_with_parent().map_err(|e| e.to_string())?;
         }
         Ok(())
     }
 
-    fn apply_layout(&self, pad: &gst::Pad, layout: &Layout) {
+    fn apply_layout(&self, pad: &gst::Pad, vod_pad: Option<&gst::Pad>, layout: &Layout) {
         if self.video {
             if let Some(v) = layout.video {
                 // Sin el parche, la parte que se sale del lienzo colgaría la GPU: se pinta solo lo
@@ -345,6 +384,10 @@ impl Link {
         } else if let Some(a) = layout.audio {
             pad.set_property("volume", a.volume);
             pad.set_property("mute", !a.shown);
+            if let Some(vod_pad) = vod_pad {
+                vod_pad.set_property("volume", a.volume);
+                vod_pad.set_property("mute", !a.shown || !a.vod);
+            }
         }
     }
 }

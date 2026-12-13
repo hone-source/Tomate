@@ -91,6 +91,8 @@ pub struct Source {
     pub activity: Activity,
     pub volume_db: f64,
     pub muted: bool,
+    /// Entra en la pista VOD de Twitch.
+    pub in_vod: bool,
     /// Estado que no es «funcionando» (esperando, fallida, sin permiso del portal…).
     pub status: Option<String>,
 }
@@ -199,6 +201,10 @@ pub struct Destination {
     pub profile: Id,
     /// Solo se sabe si hay key guardada; el valor nunca llega a la UI (regla 9).
     pub has_key: bool,
+    /// El servidor es de Twitch: solo entonces se ofrece la pista VOD.
+    pub twitch: bool,
+    /// Envía la pista VOD de Twitch (si el servidor es de Twitch).
+    pub twitch_vod: bool,
     /// Habilitado (o leyendo su key para habilitarse). No se persiste (regla 10).
     pub enabled: bool,
     pub state: DestState,
@@ -343,6 +349,11 @@ pub enum Command {
         source: Id,
         muted: bool,
     },
+    /// La fuente entra o no en la pista VOD de Twitch. Se puede cambiar en vivo.
+    SetInVod {
+        source: Id,
+        in_vod: bool,
+    },
     SetCanvas(Canvas),
     /// Conecta la cuenta de Twitch: el núcleo pide un código, espera a que el usuario autorice a
     /// Jito con él y guarda el canal y la stream key. Una conexión en curso empieza
@@ -360,6 +371,8 @@ pub enum Command {
         name: String,
         url: String,
         profile: Id,
+        /// Pista VOD de Twitch; se ignora si el servidor no es de Twitch.
+        twitch_vod: bool,
     },
     /// La key viaja en un solo sentido: el núcleo no la devuelve nunca (regla 9).
     SetStreamKey {

@@ -236,6 +236,10 @@ pub struct SceneItem {
     /// Volumen lineal de las fuentes de audio.
     #[serde(default = "one")]
     pub volume: f64,
+    /// La fuente de audio entra también en la mezcla de la pista VOD (sección 5). Con `false`
+    /// suena en el directo pero no queda en la VOD de Twitch.
+    #[serde(default = "yes")]
+    pub vod: bool,
 }
 
 fn yes() -> bool {
@@ -309,6 +313,10 @@ pub struct DestinationSpec {
     /// (provisional: la sección 8 lo deja por decidir).
     #[serde(default)]
     pub reconnect_max_s: Option<u32>,
+    /// Envía, además del audio del programa, la mezcla VOD como segunda pista de audio
+    /// (Enhanced RTMP multipista, pista 1): la pista VOD de Twitch (sección 5).
+    #[serde(default)]
+    pub vod_track: bool,
     /// Ninguna salida arranca sola: el núcleo nunca persiste este campo a cierto (regla 10).
     #[serde(default)]
     pub enabled: bool,

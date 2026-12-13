@@ -69,7 +69,15 @@ Para probar sin Twitch, un receptor local y un destino con servidor `rtmp://127.
 tools/rtmp-sink 19352 /tmp/tomate-rx
 ```
 
+Con la pista VOD (audio multipista de Enhanced RTMP), el ffmpeg 7.1 de Debian 13 no entiende la segunda pista y corta la conexión. El receptor tiene que ir dentro del SDK, que trae ffmpeg 8.1, y como allí solo se ve el repositorio, los archivos se guardan dentro de él:
+
+```bash
+tools/sdk tools/rtmp-sink 19352 target/tomate-rx
+```
+
 Lo que el motor aún no hace aparece desactivado o no aparece: audio del escritorio, transiciones, offset de sincronía y estadísticas. El mezclador muestra el nivel de cada fuente tras su fader y el de la mezcla que se transmite (tira «Salida»). El panel superior es la vista previa del programa que entrega el motor; mientras no llegan frames (motor arrancando o caído) muestra un esquema de la escena. En ella se seleccionan las fuentes con un clic (la misma selección que en la lista de fuentes), se mueven arrastrándolas por dentro y se redimensionan, con su proporción, con los tiradores de sus esquinas, que se quedan pegados al borde si la fuente se sale de la vista previa. Al moverlas o redimensionarlas se pegan a los bordes del lienzo y de las demás fuentes; con Ctrl pulsado van libres. A la derecha, el panel «Chat» muestra el chat de Twitch del canal de la cuenta con que se inicia sesión, que no se elige a mano; sin sesión no hay chat ni botón para verlo. Con ella, el botón «Chat» de la cabecera lo muestra u oculta. «Iniciar sesión con Twitch», en Ajustes › Cuenta de Twitch, abre una ventana de Twitch donde se entra con la cuenta y se autoriza a Jito: con ese único inicio de sesión se rellenan el canal del chat y la stream key del destino de Twitch, y el chat queda listo para escribir. La sesión se conserva entre arranques hasta «Cerrar sesión», en Ajustes › Cuenta de Twitch, que olvida la cuenta y el canal y borra lo que guardó el chat (la stream key se queda en el destino). Como alternativa, la ventana de Twitch ofrece autorizar en el navegador del sistema (conecta la cuenta, pero el chat queda sin sesión y no se muestra). Todo esto necesita el Client ID de la aplicación de Twitch (constante en `core/src/services/twitch/mod.rs` o `TOMATE_TWITCH_CLIENT_ID`).
+
+En Ajustes › Destinos, un destino de Twitch puede llevar la «Pista VOD de Twitch», una segunda mezcla de audio que Twitch guarda en la VOD en lugar del audio del directo. Por defecto todo va al directo y a la VOD. En las Propiedades de una fuente con audio, la casilla «Pista VOD» la saca de la VOD: marcada en la música, se oye en el directo pero no queda en la VOD. Se puede cambiar en vivo.
 
 ## Probar el motor sin UI
 
@@ -81,6 +89,8 @@ tools/sdk env TOMATE_DEV_KEY_A=<key> target/release/tomate-dev dev/ejemplo.toml
 ```
 
 Órdenes por la entrada estándar: `reload` (relee el archivo), `start <destino>`, `stop <destino>`, `reload-web <fuente>` y `quit`. Ningún destino arranca solo. Las fuentes de pantalla abren el diálogo del portal. `TOMATE_VIDEO_PATH=software` fuerza la ruta de CPU (`compositor` + `x264enc`).
+
+Pista VOD: `dev/vod.toml` emite dos tonos, «musica» (440 Hz), que no va a la VOD, y «voz» (1000 Hz). El destino `local` lleva la pista VOD a un receptor en el puerto 19352 (dentro del SDK, ver arriba) y `sinvod` es el mismo destino sin ella, en el 19353. El destino `twitch` emite de verdad con la key de `TOMATE_DEV_KEY_TWITCH`, solo con `start twitch`.
 
 Fuentes web: `dev/web.toml` pone la página de prueba de `dev/pages/` sobre unas barras. Una URL sin esquema es una ruta relativa al archivo; `TOMATE_DEV_URL_<ID>` la sustituye, para no escribir en el archivo el token de un widget real. `tomate-dev` lanza el browser-host cuando hay alguna fuente web (fuera de Flatpak con `--no-sandbox`) y el motor le declara las vistas. `TOMATE_WEB_CONSOLE=1` vuelca la consola de las páginas en el registro.
 

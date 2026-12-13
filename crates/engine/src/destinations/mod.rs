@@ -37,6 +37,8 @@ pub(crate) struct DestParams {
     pub key: Option<Secret>,
     pub venc: VideoEncoding,
     pub aenc: AudioEncoding,
+    /// Lleva la pista VOD.
+    pub vod: bool,
     pub max_backoff: Duration,
 }
 
@@ -44,6 +46,7 @@ pub(crate) struct DestHandle {
     pub rev: Rev,
     pub venc: VideoEncoding,
     pub aenc: AudioEncoding,
+    pub vod: bool,
     stop: Arc<AtomicBool>,
 }
 
@@ -66,6 +69,7 @@ pub(crate) fn spawn(
         rev: p.rev,
         venc: p.venc.clone(),
         aenc: p.aenc.clone(),
+        vod: p.vod,
         stop: stop.clone(),
     };
     let name = format!("destino-{}", p.id);
@@ -156,7 +160,7 @@ fn run(
     let mut backoff = INITIAL_BACKOFF;
     let mut attempt = 0u32;
     while !stop.load(Ordering::Relaxed) {
-        let Some((vcaps, acaps)) = router.caps(&p.venc, &p.aenc) else {
+        let Some((vcaps, acaps, vod_caps)) = router.caps(&p.venc, &p.aenc, p.vod) else {
             thread::sleep(Duration::from_millis(100));
             continue;
         };
@@ -171,6 +175,7 @@ fn run(
             &location,
             &vcaps,
             &acaps,
+            vod_caps.as_ref(),
             p.venc.clone(),
             p.aenc.clone(),
             ctx.clock.clone(),

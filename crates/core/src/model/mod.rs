@@ -69,6 +69,9 @@ pub struct SourceDoc {
     pub volume_db: f64,
     #[serde(default)]
     pub muted: bool,
+    /// Entra en la pista VOD de Twitch. Se quita, por ejemplo, a la fuente de la música.
+    #[serde(default = "yes")]
+    pub in_vod: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -307,6 +310,9 @@ pub struct DestinationDoc {
     /// Referencia a la key en el almacén de secretos; el valor nunca va al archivo (regla 9).
     #[serde(default)]
     pub key_ref: Option<String>,
+    /// Envía la pista VOD de Twitch (solo en un servidor de Twitch).
+    #[serde(default)]
+    pub twitch_vod: bool,
 }
 
 impl Default for Document {
@@ -350,6 +356,7 @@ impl Default for Document {
                     url: TWITCH_INGEST.into(),
                     profile: "perfil-1".into(),
                     key_ref: None,
+                    twitch_vod: false,
                 }],
             },
         }
@@ -439,7 +446,7 @@ impl Document {
 }
 
 /// El host de la URL es de Twitch: `twitch.tv` o sus ingestas (`*.contribute.live-video.net`).
-fn is_twitch_url(url: &str) -> bool {
+pub(crate) fn is_twitch_url(url: &str) -> bool {
     let rest = url.trim().split_once("://").map_or("", |(_, r)| r);
     let host = rest
         .split(['/', ':', '?'])

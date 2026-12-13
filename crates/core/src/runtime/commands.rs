@@ -120,6 +120,7 @@ impl Core {
             }
             Command::SetVolume { source, db } => self.edit(|d| d.set_volume(&source, db)),
             Command::SetMuted { source, muted } => self.edit(|d| d.set_muted(&source, muted)),
+            Command::SetInVod { source, in_vod } => self.edit(|d| d.set_in_vod(&source, in_vod)),
             Command::SetCanvas(c) => self.edit(|d| d.set_canvas(c)),
             Command::ConnectTwitch => self.connect_twitch(),
             Command::CancelTwitch => {
@@ -138,7 +139,8 @@ impl Core {
                 name,
                 url,
                 profile,
-            } => self.edit(|d| d.update_destination(&id, &name, &url, &profile)),
+                twitch_vod,
+            } => self.edit(|d| d.update_destination(&id, &name, &url, &profile, twitch_vod)),
             Command::SetStreamKey { destination, key } => self.set_key(destination, key),
             Command::SetDestinationEnabled { id, enabled } => {
                 if enabled {
@@ -231,8 +233,8 @@ impl Core {
             SpecError::ImmutableWhileLive(Immutable::Destination(id)) => {
                 let name = self.doc.destination(&id.0).map_or(id.0, |d| d.name.clone());
                 format!(
-                    "No se puede cambiar el servidor ni el perfil de «{name}» mientras \
-                     transmite. Detén el destino para cambiarlo"
+                    "No se puede cambiar el servidor, el perfil ni la pista VOD de «{name}» \
+                     mientras transmite. Detén el destino para cambiarlo"
                 )
             }
             other => other.to_string(),

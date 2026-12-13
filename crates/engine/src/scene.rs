@@ -17,6 +17,8 @@ pub(crate) struct VideoLayout {
 pub(crate) struct AudioLayout {
     pub volume: f64,
     pub shown: bool,
+    /// Entra también en la mezcla de la VOD.
+    pub vod: bool,
 }
 
 /// Disposición de una fuente: la parte de vídeo y la de audio, según lo que tenga la fuente (una
@@ -61,6 +63,7 @@ pub(crate) fn layouts(spec: &EngineSpec) -> HashMap<Id, Layout> {
                 audio: src.kind.has_audio().then(|| AudioLayout {
                     volume: item.map_or(1.0, |i| i.volume),
                     shown,
+                    vod: item.is_none_or(|i| i.vod),
                 }),
             };
             (src.id.clone(), layout)

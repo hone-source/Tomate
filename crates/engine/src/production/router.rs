@@ -6,22 +6,35 @@ use std::sync::{Arc, Mutex};
 use gstreamer as gst;
 use tomate_protocol::engine::{AudioEncoding, VideoEncoding};
 
+use super::AudioMix;
 use crate::destinations::output::Output;
 
 /// Reparte los paquetes codificados de `P` entre las salidas registradas.
 #[derive(Default)]
 pub(crate) struct Router {
     vcaps: Mutex<HashMap<VideoEncoding, gst::Caps>>,
-    acaps: Mutex<HashMap<AudioEncoding, gst::Caps>>,
+    acaps: Mutex<HashMap<(AudioEncoding, AudioMix), gst::Caps>>,
     outputs: Mutex<Vec<Arc<Output>>>,
 }
 
 impl Router {
-    /// *Caps* de las dos codificaciones, cuando ya han salido paquetes de ambas.
-    pub fn caps(&self, v: &VideoEncoding, a: &AudioEncoding) -> Option<(gst::Caps, gst::Caps)> {
+    /// *Caps* de las codificaciones de una salida (vídeo, audio del programa y, con `vod`, audio
+    /// de la VOD), cuando ya han salido paquetes de todas.
+    #[allow(clippy::type_complexity)]
+    pub fn caps(
+        &self,
+        v: &VideoEncoding,
+        a: &AudioEncoding,
+        vod: bool,
+    ) -> Option<(gst::Caps, gst::Caps, Option<gst::Caps>)> {
         let vc = self.vcaps.lock().unwrap().get(v).cloned()?;
-        let ac = self.acaps.lock().unwrap().get(a).cloned()?;
-        Some((vc, ac))
+        let acaps = self.acaps.lock().unwrap();
+        let ac = acaps.get(&(a.clone(), AudioMix::Program)).cloned()?;
+        let vodc = match vod {
+            true => Some(acaps.get(&(a.clone(), AudioMix::Vod)).cloned()?),
+            false => None,
+        };
+        Some((vc, ac, vodc))
     }
 
     pub fn register(&self, out: Arc<Output>) {
@@ -40,8 +53,8 @@ impl Router {
         self.vcaps.lock().unwrap().remove(key);
     }
 
-    pub(super) fn forget_audio(&self, key: &AudioEncoding) {
-        self.acaps.lock().unwrap().remove(key);
+    pub(super) fn forget_audio(&self, key: &AudioEncoding, mix: AudioMix) {
+        self.acaps.lock().unwrap().remove(&(key.clone(), mix));
     }
 
     pub(super) fn on_video(&self, key: &VideoEncoding, sample: &gst::Sample) {
@@ -59,16 +72,20 @@ impl Router {
         }
     }
 
-    pub(super) fn on_audio(&self, key: &AudioEncoding, sample: &gst::Sample) {
+    pub(super) fn on_audio(&self, key: &AudioEncoding, mix: AudioMix, sample: &gst::Sample) {
         let Some(buf) = running_time_buffer(sample) else {
             return;
         };
         if let Some(c) = sample.caps() {
-            update_caps(&self.acaps, key, c);
+            update_caps(&self.acaps, &(key.clone(), mix), c);
         }
         for o in self.outputs.lock().unwrap().iter() {
-            if &o.aenc == key {
-                o.push_audio(&buf);
+            if &o.aenc != key {
+                continue;
+            }
+            match mix {
+                AudioMix::Program => o.push_audio(&buf),
+                AudioMix::Vod => o.push_vod(&buf),
             }
         }
     }

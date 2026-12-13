@@ -8,6 +8,7 @@ use tomate_protocol::engine::{DestinationState, EngineSpec, Id, ObjectRef, Objec
 
 use super::Engine;
 use crate::destinations::{self, DEFAULT_MAX_BACKOFF, DestParams};
+use crate::production::AudioMix;
 
 impl Engine {
     pub(super) fn reconcile_destinations(&mut self, spec: &EngineSpec) {
@@ -51,7 +52,11 @@ impl Engine {
                     let prod = self.prod.as_mut().unwrap();
                     if let Err(reason) = prod
                         .ensure_video(&venc)
-                        .and_then(|_| prod.ensure_audio(&aenc))
+                        .and_then(|_| prod.ensure_audio(&aenc, AudioMix::Program))
+                        .and_then(|_| match d.vod_track {
+                            true => prod.ensure_audio(&aenc, AudioMix::Vod),
+                            false => Ok(()),
+                        })
                     {
                         self.report(object, d.rev, ObjectState::Failed { reason });
                         continue;
@@ -67,6 +72,7 @@ impl Engine {
                         },
                         venc,
                         aenc,
+                        vod: d.vod_track,
                         max_backoff: d
                             .reconnect_max_s
                             .map_or(DEFAULT_MAX_BACKOFF, |s| Duration::from_secs(s.into())),
@@ -92,7 +98,17 @@ impl Engine {
         }
 
         let used_v: HashSet<_> = self.dests.values().map(|h| h.venc.clone()).collect();
-        let used_a: HashSet<_> = self.dests.values().map(|h| h.aenc.clone()).collect();
+        let mut used_a: HashSet<_> = self
+            .dests
+            .values()
+            .map(|h| (h.aenc.clone(), AudioMix::Program))
+            .collect();
+        used_a.extend(
+            self.dests
+                .values()
+                .filter(|h| h.vod)
+                .map(|h| (h.aenc.clone(), AudioMix::Vod)),
+        );
         if let Some(prod) = self.prod.as_mut() {
             prod.retain_branches(&used_v, &used_a);
         }

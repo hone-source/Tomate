@@ -9,7 +9,7 @@ use tomate_protocol::engine::{
 };
 
 use crate::client::{Activity, Canvas, Id, Rect};
-use crate::model::{Document, SourceDoc, SourceKindDoc};
+use crate::model::{Document, SourceDoc, SourceKindDoc, is_twitch_url};
 
 impl Document {
     /// Spec del motor que corresponde a este documento. `screens` da el node id de PipeWire de
@@ -77,6 +77,7 @@ impl Document {
                             z: z as u32 + 1,
                             visible: i.visible,
                             volume: linear_volume(src),
+                            vod: src.in_vod,
                         })
                     })
                     .collect(),
@@ -113,6 +114,8 @@ impl Document {
                 uses_key: d.key_ref.is_some(),
                 profile: proto::Id(d.profile.clone()),
                 reconnect_max_s: None,
+                // La pista VOD es de Twitch: en otro servidor no se envía.
+                vod_track: d.twitch_vod && is_twitch_url(&d.url),
                 // Lo decide `SpecModel` (regla 10).
                 enabled: false,
             })

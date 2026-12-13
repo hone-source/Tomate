@@ -133,6 +133,7 @@ impl Document {
             activity,
             volume_db: 0.0,
             muted: false,
+            in_vod: true,
         });
         self.scene_mut(scene)?.items.push(ItemDoc {
             source: id.clone(),
@@ -252,6 +253,11 @@ impl Document {
 
     pub fn set_muted(&mut self, source: &str, muted: bool) -> Outcome {
         self.source_mut(source)?.muted = muted;
+        Ok(None)
+    }
+
+    pub fn set_in_vod(&mut self, source: &str, in_vod: bool) -> Outcome {
+        self.source_mut(source)?.in_vod = in_vod;
         Ok(None)
     }
 
@@ -378,6 +384,7 @@ impl Document {
             url: url.into(),
             profile,
             key_ref: None,
+            twitch_vod: false,
         });
         id
     }
@@ -388,6 +395,7 @@ impl Document {
         name: &str,
         url: &str,
         profile: &str,
+        twitch_vod: bool,
     ) -> Outcome {
         let name = name.trim();
         if name.is_empty() {
@@ -400,6 +408,7 @@ impl Document {
         d.name = name.to_string();
         d.url = url.trim().to_string();
         d.profile = profile.to_string();
+        d.twitch_vod = twitch_vod;
         Ok(None)
     }
 }

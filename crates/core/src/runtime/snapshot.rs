@@ -10,7 +10,7 @@ use super::Core;
 use crate::client::{
     DestState, Destination, ProcessState, Scene, SceneItem, Snapshot, Source, Twitch,
 };
-use crate::model::{Document, SourceDoc};
+use crate::model::{Document, SourceDoc, is_twitch_url};
 
 impl Core {
     /// Actualiza `live_since` y la instantánea; sube la revisión solo si algo cambió.
@@ -74,6 +74,8 @@ impl Core {
                         url: d.url.clone(),
                         profile: d.profile.clone(),
                         has_key: d.key_ref.is_some(),
+                        twitch: is_twitch_url(&d.url),
+                        twitch_vod: d.twitch_vod,
                         enabled,
                         state: if starting {
                             DestState::Starting
@@ -129,6 +131,7 @@ impl Core {
             activity: s.activity,
             volume_db: s.volume_db,
             muted: s.muted,
+            in_vod: s.in_vod,
             status,
         }
     }
