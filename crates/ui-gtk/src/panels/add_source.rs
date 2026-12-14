@@ -434,13 +434,13 @@ fn top_bar(title: &str, sender: &ComponentSender<AddSource>) -> gtk::Box {
 
 fn description(kind: &SourceKind) -> &'static str {
     match kind {
-        SourceKind::Screen => "Una pantalla completa, elegida en el portal",
-        SourceKind::Window => "La ventana de una aplicación, elegida en el portal",
-        SourceKind::Microphone => "Entrada de audio predeterminada",
-        SourceKind::Browser { .. } => "Una página web: alertas y overlays",
-        SourceKind::AppAudio(_) => "El sonido de una aplicación concreta",
-        SourceKind::MediaFile { .. } => "Un vídeo del disco, en bucle o una sola vez",
-        SourceKind::Image { .. } => "Una imagen fija o un GIF animado",
+        SourceKind::Screen => "Una pantalla completa",
+        SourceKind::Window => "La ventana de una aplicación",
+        SourceKind::Microphone => "Entrada de micrófono predeterminado",
+        SourceKind::Browser { .. } => "Una fuente web",
+        SourceKind::AppAudio(_) => "Fuente audio de una aplicación concreta",
+        SourceKind::MediaFile { .. } => "Un arcivo de vídeo",
+        SourceKind::Image { .. } => "Un archivo de imagen",
     }
 }
 

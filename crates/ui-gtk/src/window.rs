@@ -354,7 +354,7 @@ impl Component for App {
                     .modal(true)
                     .program_name("Jito")
                     .version(env!("CARGO_PKG_VERSION"))
-                    .comments("Transmisión en vivo para Linux/Wayland.")
+                    .comments("Transmisión en vivo para Linux.")
                     .license_type(gtk::License::Gpl30)
                     .build()
                     .present();

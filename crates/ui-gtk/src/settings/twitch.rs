@@ -64,7 +64,7 @@ impl Component for TwitchPage {
                 add_css_class: "heading",
             },
             gtk::Label {
-                set_label: "Un solo inicio de sesión: en la ventana de Twitch que se abre entras con tu cuenta y autorizas a Jito. Jito trae el nombre de tu canal para el chat y tu stream key para el destino de Twitch (que se crea si no hay ninguno) y los guarda (la key, en el almacén de secretos), y el chat de tu canal aparece a la derecha, con tu sesión para escribir. Sin sesión no se muestra ningún chat. El acceso a la API no se guarda: se usa una vez y se revoca. Al cerrar la sesión, Jito olvida la cuenta y el canal y borra lo que guardó el chat; la stream key se queda en el destino.",
+                set_label: "Inicio de sesión: en la ventana de Twitch se abre, entras con tu cuenta y autorizas a Jito.",
                 set_xalign: 0.0,
                 set_wrap: true,
                 add_css_class: "caption",

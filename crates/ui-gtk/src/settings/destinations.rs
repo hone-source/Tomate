@@ -230,7 +230,7 @@ impl FactoryComponent for DestGroup {
                 set_label: if self.enabled {
                     "Transmitiendo: detén el destino para cambiar el servidor, el perfil o la pista VOD"
                 } else {
-                    "La stream key se guarda en el almacén de secretos del sistema y no se vuelve a mostrar"
+                    "La stream key se guarda en el almacén de secretos del sistema"
                 },
             },
             gtk::Grid {
@@ -350,8 +350,7 @@ impl FactoryComponent for DestGroup {
                     set_wrap: true,
                     add_css_class: "caption",
                     add_css_class: "dim-label",
-                    set_label: "La VOD se guarda sin las fuentes que marques con «Pista VOD» en \
-                                sus propiedades (por ejemplo, la música)",
+                    set_label: "La VOD se guarda en otra pista que marques con «Pista VOD» en sus propiedades",
                     #[watch]
                     set_visible: self.twitch && self.twitch_vod,
                 },

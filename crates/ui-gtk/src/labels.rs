@@ -75,7 +75,7 @@ pub fn twitch_status(t: &Twitch, signed_in: bool) -> String {
             "Autoriza a Jito en la ventana de Twitch que se ha abierto.".into()
         }
         (TwitchConnection::Idle, Some(account)) if signed_in => {
-            format!("Sesión iniciada como «{account}».")
+            format!("Sesión iniciada como :{account}.")
         }
         (TwitchConnection::Idle, Some(account)) => format!(
             "Cuenta «{account}» conectada, pero el chat no tiene tu sesión: inicia sesión aquí, \
