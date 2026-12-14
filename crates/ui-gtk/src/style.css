@@ -329,7 +329,7 @@ paned > separator {
   background: var(--bg);
 }
 
-/* ───────── Barra de estado ───────── */
+/* ───────── Barra inferior ───────── */
 
 .statusbar {
   padding: 2px 8px;

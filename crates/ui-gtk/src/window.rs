@@ -1,6 +1,6 @@
-//! Ventana principal: cabecera, vista previa, paneles, chat de Twitch a la derecha, barra de estado
-//! y avisos. Es el componente raíz: arranca el núcleo, recibe sus eventos y abre los ajustes y el
-//! diálogo «Acerca de».
+//! Ventana principal: cabecera, vista previa, paneles, chat de Twitch a la derecha y avisos. Es el
+//! componente raíz: arranca el núcleo, recibe sus eventos y abre los ajustes y el diálogo «Acerca
+//! de».
 
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -9,11 +9,10 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use relm4::prelude::*;
-use tomate_core::client::{Command, CoreEvent, Id, ProcessState, Snapshot, SourceKind};
+use tomate_core::client::{Command, CoreEvent, Id, Snapshot, SourceKind};
 use tomate_core::{PreviewImage, PreviewSink};
 
 use crate::core_link::CoreLink;
-use crate::labels;
 use crate::panels::chat::{Chat, ChatMsg, ChatOut};
 use crate::panels::mixer::{Mixer, MixerMsg};
 use crate::panels::scenes::Scenes;
@@ -72,11 +71,8 @@ pub struct AppWidgets {
     subtitle: gtk::Label,
     go_live: gtk::Button,
     indicator: gtk::Label,
-    engine: gtk::Label,
-    browser: gtk::Label,
-    path: gtk::Label,
-    alpha: gtk::Label,
-    rev: gtk::Label,
+    /// Barra inferior con el aviso de que las fuentes web se verán opacas; solo se ve con él.
+    alpha: gtk::Box,
 }
 
 impl Component for App {
@@ -97,7 +93,7 @@ impl Component for App {
 
     fn init(_: (), root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
         let toasts = Toasts::builder().launch(()).detach();
-        let (header, mut widgets) = header_bar();
+        let (header, widgets) = header_bar();
         root.set_titlebar(Some(&header));
 
         // Eventos del núcleo (desde su hilo) al bucle de GTK.
@@ -239,7 +235,7 @@ impl Component for App {
 
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
         column.append(&paned);
-        column.append(&status_bar(&mut widgets));
+        column.append(&widgets.alpha);
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(&column));
         overlay.add_overlay(toasts.widget());
@@ -391,23 +387,18 @@ impl Component for App {
                 hms(since.elapsed().as_secs_f64())
             ));
         }
-        set_process(&w.engine, "Motor", &s.engine);
-        set_process(&w.browser, "Navegador", &s.browser_host);
-        w.path
-            .set_label(&format!("Vídeo: {}", labels::video_path(s)));
         let web = s
             .sources
             .iter()
             .any(|src| matches!(src.kind, SourceKind::Browser { .. }));
         w.alpha
             .set_visible(web && s.capabilities.as_ref().is_some_and(|c| !c.web_alpha));
-        w.rev.set_label(&format!("rev {}", s.rev));
     }
 }
 
 /// Cabecera con el título, el subtítulo del lienzo, el indicador en vivo, el botón de transmisión
-/// y el menú. Devuelve también los widgets que se actualizan (los de la barra de estado se crean
-/// después, en `status_bar`).
+/// y el menú. Devuelve también los widgets que se actualizan, entre ellos la barra del aviso de
+/// alfa, que `init` pone debajo de los paneles.
 fn header_bar() -> (gtk::HeaderBar, AppWidgets) {
     let header = gtk::HeaderBar::new();
     let titles = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -440,39 +431,25 @@ fn header_bar() -> (gtk::HeaderBar, AppWidgets) {
     indicator.set_visible(false);
     header.pack_end(&indicator);
 
-    let label = gtk::Label::new;
     let widgets = AppWidgets {
         subtitle,
         go_live,
         indicator,
-        engine: label(None),
-        browser: label(None),
-        path: label(None),
-        alpha: label(None),
-        rev: label(None),
+        alpha: alpha_bar(),
     };
     (header, widgets)
 }
 
-fn status_bar(w: &mut AppWidgets) -> gtk::Box {
-    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+/// Barra inferior con el aviso de que las fuentes web se verán opacas, oculta hasta que haga falta.
+fn alpha_bar() -> gtk::Box {
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     bar.add_css_class("statusbar");
-    for l in [&w.engine, &w.browser, &w.path] {
-        l.add_css_class("dim-label");
-        l.add_css_class("numeric");
-        bar.append(l);
-    }
-    w.alpha.add_css_class("warning");
-    w.alpha
-        .set_label("Las fuentes web se verán opacas (falta el vacompositor parcheado)");
-    w.alpha.set_visible(false);
-    bar.append(&w.alpha);
-    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    spacer.set_hexpand(true);
-    bar.append(&spacer);
-    w.rev.add_css_class("dim-label");
-    w.rev.add_css_class("numeric");
-    bar.append(&w.rev);
+    let warning = gtk::Label::new(Some(
+        "Las fuentes web se verán opacas (falta el vacompositor parcheado)",
+    ));
+    warning.add_css_class("warning");
+    bar.append(&warning);
+    bar.set_visible(false);
     bar
 }
 
@@ -536,19 +513,6 @@ fn confirm_stop(root: &gtk::ApplicationWindow, sender: &ComponentSender<App>) {
             sender.input(AppMsg::StopConfirmed);
         }
     });
-}
-
-fn set_process(label: &gtk::Label, name: &str, state: &ProcessState) {
-    let (text, tooltip) = match state {
-        ProcessState::Stopped => (format!("{name}: sin uso"), None),
-        ProcessState::Starting => (format!("{name}: arrancando…"), None),
-        ProcessState::Running => (format!("{name}: en marcha"), None),
-        ProcessState::Restarting { reason } => {
-            (format!("{name}: reiniciando…"), Some(reason.as_str()))
-        }
-    };
-    label.set_label(&text);
-    label.set_tooltip_text(tooltip);
 }
 
 fn add_actions(window: &gtk::ApplicationWindow, sender: &ComponentSender<App>) {
